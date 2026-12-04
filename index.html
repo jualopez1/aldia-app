@@ -769,5 +769,25 @@ function renderSuppliers() {
     </div>
   `).join('') : `<p class="muted" style="text-align:center;">Sin proveedores registrados.</p>`;
 }
+  function renderSuppliers() {
+  const q = (document.getElementById('supSearch').value || '').toLowerCase();
+  const list = state.suppliers.filter((s) => !q || s.nombre.toLowerCase().includes(q) || (s.notas || '').toLowerCase().includes(q));
+  document.getElementById('supCount').textContent = `Proveedores (${state.suppliers.length})`;
+  document.getElementById('supList').innerHTML = list.length ? list.map((s) => `
+    <div class="list-item">
+      <div style="flex:1;">
+        <strong>${s.nombre}</strong>
+        <div class="muted">${s.whatsapp || 'Sin WhatsApp'}${s.notas ? ' • ' + s.notas : ''}</div>
+      </div>
+      <div class="row">
+        ${s.whatsapp ? `<a class="icon-btn" target="_blank" href="https://wa.me/${cleanPhone(s.whatsapp)}">💬</a>` : ''}
+        <button class="icon-btn" onclick="openSupplierModal('${s.id}')">✏️</button>
+        <button class="icon-btn" onclick="deleteSupplier('${s.id}')">🗑️</button>
+      </div>
+    </div>
+  `).join('') : `<p class="muted" style="text-align:center;">Sin proveedores registrados.</p>`;
+}
+// 👆 PON EL CURSOR EN LA LÍNEA SIGUIENTE A ESTA LLAVE `}` Y PEGA AHÍ EL BLOQUE 6
+</script>
   
 </script>
