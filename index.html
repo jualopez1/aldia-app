@@ -556,4 +556,218 @@
 function shareReceiptWA(saleId) {
   ...
 }
+  /* =========================================================================
+   INVENTARIO (PRODUCTOS CON CÁMARA/GALERÍA + PROVEEDORES)
+   ========================================================================= */
+function toggleProductForm(editId = null) {
+  const box = document.getElementById('productFormBox');
+  if (!editId && !box.classList.contains('hidden')) { closeProductForm(); return; }
+  box.classList.remove('hidden');
+  tempPhotos = [];
+  document.getElementById('pFotosPreview').innerHTML = '';
+
+  if (editId) {
+    const p = state.products.find((x) => x.id === editId);
+    document.getElementById('prodFormTitle').textContent = 'Editar producto';
+    document.getElementById('pId').value = p.id;
+    document.getElementById('pNombre').value = p.nombre;
+    document.getElementById('pCategoria').value = p.categoria || '';
+    document.getElementById('pProveedor').value = p.proveedor_nombre || '';
+    document.getElementById('pCosto').value = p.costo;
+    document.getElementById('pPrecio').value = p.precio;
+    document.getElementById('pStock').value = p.stock;
+    tempPhotos = [...(p.fotos || [])];
+    renderPhotoPreviews();
+  } else {
+    document.getElementById('prodFormTitle').textContent = 'Agregar producto';
+    ['pId', 'pNombre', 'pProveedor', 'pCosto', 'pPrecio'].forEach((id) => document.getElementById(id).value = '');
+    document.getElementById('pCategoria').value = '';
+    document.getElementById('pStock').value = 1;
+  }
+  updateProfitHint();
+}
+
+function closeProductForm() {
+  document.getElementById('productFormBox').classList.add('hidden');
+}
+
+function updateProfitHint() {
+  const c = Number(document.getElementById('pCosto').value) || 0;
+  const p = Number(document.getElementById('pPrecio').value) || 0;
+  document.getElementById('profitHint').textContent = p > 0 ? `💡 Ganancia estimada por unidad: ${money(p - c)}` : '';
+}
+
+function handleProductPhotos(e) {
+  const files = Array.from(e.target.files).slice(0, 7 - tempPhotos.length);
+  files.forEach((file) => {
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      const img = new Image();
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        const max = 600;
+        const scale = Math.min(1, max / Math.max(img.width, img.height));
+        canvas.width = img.width * scale;
+        canvas.height = img.height * scale;
+        canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+        tempPhotos.push(canvas.toDataURL('image/jpeg', 0.72));
+        renderPhotoPreviews();
+      };
+      img.src = ev.target.result;
+    };
+    reader.readAsDataURL(file);
+  });
+  e.target.value = '';
+}
+
+function renderPhotoPreviews() {
+  document.getElementById('pFotosPreview').innerHTML = tempPhotos.map((src, i) => `
+    <div style="position:relative;">
+      <img src="${src}" class="thumb" />
+      <button onclick="tempPhotos.splice(${i},1);renderPhotoPreviews();" style="position:absolute;top:-4px;right:-4px;border:none;background:#dc2626;color:#fff;border-radius:50%;width:20px;height:20px;font-size:11px;cursor:pointer;">✕</button>
+    </div>
+  `).join('');
+}
+
+function showSupplierAC() {
+  const val = document.getElementById('pProveedor').value.trim().toLowerCase();
+  const box = document.getElementById('supplierAC');
+  if (!val) { box.classList.add('hidden'); return; }
+  const matches = state.suppliers.filter((s) => s.nombre.toLowerCase().includes(val));
+  if (!matches.length) { box.classList.add('hidden'); return; }
+  box.innerHTML = matches.map((s) => `
+    <div class="ac-item" onclick="document.getElementById('pProveedor').value='${s.nombre.replace(/'/g,"\\'")}'; document.getElementById('supplierAC').classList.add('hidden');">
+      <strong>🚚 ${s.nombre}</strong> <span class="muted">${s.whatsapp || ''}</span>
+    </div>
+  `).join('');
+  box.classList.remove('hidden');
+}
+
+function saveProduct() {
+  const id = document.getElementById('pId').value;
+  const nombre = document.getElementById('pNombre').value.trim();
+  const precio = Number(document.getElementById('pPrecio').value) || 0;
+  const costo = Number(document.getElementById('pCosto').value) || 0;
+  const stock = Number(document.getElementById('pStock').value) || 0;
+  const categoria = document.getElementById('pCategoria').value;
+  const provName = document.getElementById('pProveedor').value.trim();
+
+  if (!nombre || precio <= 0) { alert('Ingresa el nombre y el precio de venta.'); return; }
+
+  let provObj = null;
+  if (provName) {
+    provObj = state.suppliers.find((s) => s.nombre.toLowerCase() === provName.toLowerCase());
+    if (!provObj) {
+      provObj = { id: uid(), nombre: provName, whatsapp: '', notas: '' };
+      state.suppliers.push(provObj);
+    }
+  }
+
+  const payload = {
+    id: id || uid(),
+    nombre, categoria, costo, precio, stock,
+    proveedor_id: provObj ? provObj.id : null,
+    proveedor_nombre: provObj ? provObj.nombre : '',
+    fotos: [...tempPhotos],
+    created_at: id ? (state.products.find((x) => x.id === id)?.created_at || Date.now()) : Date.now()
+  };
+
+  if (id) {
+    const idx = state.products.findIndex((x) => x.id === id);
+    state.products[idx] = payload;
+  } else {
+    state.products.unshift(payload);
+  }
+  saveState();
+  closeProductForm();
+  renderInventory();
+  renderSuppliers();
+}
+
+function deleteProduct(id) {
+  const p = state.products.find((x) => x.id === id);
+  if (!p || !confirm(`¿Seguro que deseas borrar "${p.nombre}"?`)) return;
+  state.products = state.products.filter((x) => x.id !== id);
+  saveState();
+  renderInventory();
+}
+
+function renderInventory() {
+  document.getElementById('invCount').textContent = `Inventario (${state.products.length})`;
+  const list = filterAndSortProducts(
+    document.getElementById('invSearch').value,
+    document.getElementById('invCatFilter').value,
+    document.getElementById('invPriceSort').value
+  );
+  const el = document.getElementById('invList');
+  if (!list.length) { el.innerHTML = `<p class="muted" style="text-align:center;">Sin productos registrados.</p>`; return; }
+
+  el.innerHTML = list.map((p) => {
+    const sup = state.suppliers.find((s) => s.id === p.proveedor_id);
+    const lowBadge = p.stock <= 2
+      ? `<span class="badge badge-warn">⚠️ Quedan ${p.stock}</span>` +
+        (sup && sup.whatsapp ? ` <a class="badge badge-ok" target="_blank" href="https://wa.me/${cleanPhone(sup.whatsapp)}?text=${encodeURIComponent('Hola ' + sup.nombre + ', necesito surtir: ' + p.nombre)}">💬 Pedir</a>` : '')
+      : `<span class="muted">Disp: ${p.stock}</span>`;
+
+    return `
+      <div class="list-item">
+        ${p.fotos && p.fotos[0] ? `<img class="thumb" src="${p.fotos[0]}">` : `<div class="thumb">📦</div>`}
+        <div style="flex:1; min-width:0;">
+          <div style="font-weight:700;">${p.nombre}</div>
+          <div class="muted">${p.categoria ? p.categoria + ' • ' : ''}Costo: ${money(p.costo)} • Venta: <strong>${money(p.precio)}</strong></div>
+          <div class="mt-8">${lowBadge}</div>
+        </div>
+        <div class="row">
+          <button class="icon-btn" onclick="toggleProductForm('${p.id}')">✏️</button>
+          <button class="icon-btn" onclick="deleteProduct('${p.id}')">🗑️</button>
+        </div>
+      </div>`;
+  }).join('');
+}
+
+function openSupplierModal(editId = null) {
+  const s = editId ? state.suppliers.find((x) => x.id === editId) : null;
+  openModal(s ? 'Editar proveedor' : 'Nuevo proveedor', `
+    <div><label>Nombre *</label><input id="mSupName" value="${s ? s.nombre : ''}" /></div>
+    <div class="mt-8"><label>WhatsApp</label><input id="mSupWa" value="${s ? s.whatsapp : ''}" /></div>
+    <div class="mt-8"><label>Qué surte / Notas</label><input id="mSupNotes" value="${s ? s.notas : ''}" /></div>
+    <button class="btn btn-primary btn-block mt-12" onclick="saveSupplier('${editId || ''}')">Guardar</button>
+  `);
+}
+
+function saveSupplier(editId) {
+  const nombre = document.getElementById('mSupName').value.trim();
+  if (!nombre) return;
+  const data = { id: editId || uid(), nombre, whatsapp: document.getElementById('mSupWa').value.trim(), notas: document.getElementById('mSupNotes').value.trim() };
+  if (editId) state.suppliers[state.suppliers.findIndex((x) => x.id === editId)] = data;
+  else state.suppliers.unshift(data);
+  saveState(); closeModal(); renderSuppliers();
+}
+
+function deleteSupplier(id) {
+  const s = state.suppliers.find((x) => x.id === id);
+  if (!s || !confirm(`¿Seguro que deseas borrar al proveedor "${s.nombre}"?`)) return;
+  state.suppliers = state.suppliers.filter((x) => x.id !== id);
+  saveState(); renderSuppliers();
+}
+
+function renderSuppliers() {
+  const q = (document.getElementById('supSearch').value || '').toLowerCase();
+  const list = state.suppliers.filter((s) => !q || s.nombre.toLowerCase().includes(q) || (s.notas || '').toLowerCase().includes(q));
+  document.getElementById('supCount').textContent = `Proveedores (${state.suppliers.length})`;
+  document.getElementById('supList').innerHTML = list.length ? list.map((s) => `
+    <div class="list-item">
+      <div style="flex:1;">
+        <strong>${s.nombre}</strong>
+        <div class="muted">${s.whatsapp || 'Sin WhatsApp'}${s.notas ? ' • ' + s.notas : ''}</div>
+      </div>
+      <div class="row">
+        ${s.whatsapp ? `<a class="icon-btn" target="_blank" href="https://wa.me/${cleanPhone(s.whatsapp)}">💬</a>` : ''}
+        <button class="icon-btn" onclick="openSupplierModal('${s.id}')">✏️</button>
+        <button class="icon-btn" onclick="deleteSupplier('${s.id}')">🗑️</button>
+      </div>
+    </div>
+  `).join('') : `<p class="muted" style="text-align:center;">Sin proveedores registrados.</p>`;
+}
+  
 </script>
