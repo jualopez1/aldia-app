@@ -1,216 +1,874 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useRef } from 'react'
 import { supabase, celularAEmail, pinAPassword } from './lib/supabase'
-import { Sun, Moon, LogOut, Store, Phone, Lock, ShieldQuestion, CheckCircle2 } from 'lucide-react'
+import { cargarDatosNegocio, guardarDatosNegocio } from './lib/sync'
+import ReciboCaja from './components/ReciboCaja'
+import GestorFotos from './components/GestorFotos'
+import Prestamos from './components/Prestamos'
+import {
+  Sun, Moon, LogOut, Store, Phone, Lock, ShieldQuestion,
+  ShoppingCart, Package, Wallet, BarChart3, Plus, Minus,
+  Trash2, Search, Share2, Printer, Upload, X, Wifi, WifiOff,
+  Edit3, ClipboardList, Cloud, CloudOff, KeyRound
+} from 'lucide-react'
 
-const PREGUNTAS = [
-  '¿Cómo se llama tu mamá?',
-  '¿Cuál es tu comida favorita?',
-  '¿En qué ciudad naciste?',
-  '¿Nombre de tu primera mascota?'
-]
+const formatoPeso = (valor) =>
+  new Intl.NumberFormat('es-CO', {
+    style: 'currency',
+    currency: 'COP',
+    maximumFractionDigits: 0
+  }).format(Number(valor) || 0)
+
+const comprimirLogo = (file) =>
+  new Promise((resolve) => {
+    const reader = new FileReader()
+    reader.onload = (e) => {
+      const img = new Image()
+      img.onload = () => {
+        const canvas = document.createElement('canvas')
+        const max = 300
+        const scale = Math.min(1, max / Math.max(img.width, img.height))
+        canvas.width = img.width * scale
+        canvas.height = img.height * scale
+        const ctx = canvas.getContext('2d')
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
+        resolve(canvas.toDataURL('image/png', 0.8))
+      }
+      img.src = e.target.result
+    }
+    reader.readAsDataURL(file)
+  })
+
+const CATEGORIAS_INICIALES = ['General', 'Sábanas 1,40', 'Sábanas 1,60', 'Sábanas 2 m', 'Toallas']
 
 export default function App() {
-  const [dark, setDark] = useState(() => localStorage.getItem('aldia_tema') === 'dark')
-  const [session, setSession] = useState(null)
-  const [negocio, setNegocio] = useState(null)
+  const [dark, setDark] = useState(() => localStorage.getItem('aldia_dark') === 'true')
+  const [online, setOnline] = useState(navigator.onLine)
+  const [sincronizado, setSincronizado] = useState(true)
+  const [user, setUser] = useState(null)
   const [cargando, setCargando] = useState(true)
+  const datosCargadosRef = useRef(false)
 
-  // Estados del formulario de acceso
-  const [modo, setModo] = useState('login') // 'login' | 'registro'
-  const [nombre, setNombre] = useState('')
+  // Auth
+  const [modoAuth, setModoAuth] = useState('login')
+  const [negocio, setNegocio] = useState('')
   const [celular, setCelular] = useState('')
   const [pin, setPin] = useState('')
-  const [pregunta, setPregunta] = useState(PREGUNTAS[0])
   const [respuesta, setRespuesta] = useState('')
-  const [error, setError] = useState('')
-  const [enviando, setEnviando] = useState(false)
+  const [errorAuth, setErrorAuth] = useState('')
+  const [enviandoAuth, setEnviandoAuth] = useState(false)
+
+  // Cambio de PIN (dentro de Resumen)
+  const [nuevoPin, setNuevoPin] = useState('')
+  const [mensajePin, setMensajePin] = useState('')
+
+  // Navegación
+  const [tab, setTab] = useState('vender')
+
+  // Datos del negocio
+  const [categorias, setCategorias] = useState(CATEGORIAS_INICIALES)
+  const [productos, setProductos] = useState([])
+  const [ventas, setVentas] = useState([])
+  const [cartera, setCartera] = useState([])
+  const [prestamos, setPrestamos] = useState([])
+  const [logoNegocio, setLogoNegocio] = useState('')
+  const [contadorRecibo, setContadorRecibo] = useState(1)
+
+  // Estado Ventas (POS)
+  const [busqueda, setBusqueda] = useState('')
+  const [catFiltro, setCatFiltro] = useState('Todas')
+  const [carrito, setCarrito] = useState([])
+  const [descuento, setDescuento] = useState('')
+  const [metodoPago, setMetodoPago] = useState('efectivo')
+  const [abonoInicial, setAbonoInicial] = useState('')
+  const [clienteNombre, setClienteNombre] = useState('')
+  const [clienteTel, setClienteTel] = useState('')
+  const [diasPlazo, setDiasPlazo] = useState('15')
+  const [reciboActual, setReciboActual] = useState(null)
+
+  // Estado Inventario
+  const [nuevaCat, setNuevaCat] = useState('')
+  const [editId, setEditId] = useState(null)
+  const [prodNombre, setProdNombre] = useState('')
+  const [prodCat, setProdCat] = useState('General')
+  const [prodPrecio, setProdPrecio] = useState('')
+  const [prodStock, setProdStock] = useState('')
+  const [prodFotos, setProdFotos] = useState([])
+
+  // Estado Abonos Cartera
+  const [abonoId, setAbonoId] = useState(null)
+  const [montoAbono, setMontoAbono] = useState('')
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', dark)
-    localStorage.setItem('aldia_tema', dark ? 'dark' : 'light')
+    localStorage.setItem('aldia_dark', String(dark))
   }, [dark])
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setSession(session)
-      if (session) cargarNegocio(session.user.id)
-      else setCargando(false)
-    })
-
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      setSession(session)
-      if (session) cargarNegocio(session.user.id)
-      else {
-        setNegocio(null)
-        setCargando(false)
+    const alConectar = () => {
+      setOnline(true)
+      if (user && datosCargadosRef.current) {
+        guardarDatosNegocio(user.id, {
+          categorias, productos, ventas, cartera, prestamos, logoNegocio, contadorRecibo
+        }).then((r) => setSincronizado(r.sincronizado))
       }
+    }
+    const alDesconectar = () => {
+      setOnline(false)
+      setSincronizado(false)
+    }
+    window.addEventListener('online', alConectar)
+    window.addEventListener('offline', alDesconectar)
+    return () => {
+      window.removeEventListener('online', alConectar)
+      window.removeEventListener('offline', alDesconectar)
+    }
+  }, [user, categorias, productos, ventas, cartera, prestamos, logoNegocio, contadorRecibo])
+
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      setUser(session?.user ?? null)
+      setCargando(false)
+    })
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_e, session) => {
+      setUser(session?.user ?? null)
     })
     return () => subscription.unsubscribe()
   }, [])
 
-  async function cargarNegocio(userId) {
-    const { data } = await supabase.from('negocios').select('*').eq('id', userId).single()
-    setNegocio(data)
-    setCargando(false)
+  // Cargar datos desde Supabase / LocalStorage
+  useEffect(() => {
+    if (!user) {
+      datosCargadosRef.current = false
+      return
+    }
+    cargarDatosNegocio(user.id).then(({ datos }) => {
+      if (datos) {
+        if (datos.categorias?.length) setCategorias(datos.categorias)
+        if (datos.productos) setProductos(datos.productos)
+        if (datos.ventas) setVentas(datos.ventas)
+        if (datos.cartera) setCartera(datos.cartera)
+        if (datos.prestamos) setPrestamos(datos.prestamos)
+        if (datos.logoNegocio) setLogoNegocio(datos.logoNegocio)
+        if (datos.contadorRecibo) setContadorRecibo(datos.contadorRecibo)
+      }
+      datosCargadosRef.current = true
+    })
+  }, [user])
+
+  // Guardar y sincronizar automáticamente cada cambio
+  useEffect(() => {
+    if (!user || !datosCargadosRef.current) return
+    const temporizador = setTimeout(() => {
+      guardarDatosNegocio(user.id, {
+        categorias, productos, ventas, cartera, prestamos, logoNegocio, contadorRecibo
+      }).then((res) => setSincronizado(res.sincronizado))
+    }, 600)
+    return () => clearTimeout(temporizador)
+  }, [user, categorias, productos, ventas, cartera, prestamos, logoNegocio, contadorRecibo])
+
+  const generarNumeroRecibo = (num) => `RC-${String(num).padStart(3, '0')}`
+
+  const handleAuth = async (e) => {
+    e.preventDefault()
+    setErrorAuth('')
+    if (pin.trim().length < 4) {
+      setErrorAuth('El PIN debe tener al menos 4 números.')
+      return
+    }
+    setEnviandoAuth(true)
+    try {
+      const email = celularAEmail(celular)
+      const password = pinAPassword(pin)
+      if (modoAuth === 'login') {
+        const { error } = await supabase.auth.signInWithPassword({ email, password })
+        if (error) throw error
+      } else {
+        const { error } = await supabase.auth.signUp({
+          email,
+          password,
+          options: {
+            data: {
+              nombre_negocio: negocio.trim() || 'Mi Negocio',
+              celular: celular.trim(),
+              respuesta_seguridad: respuesta.trim()
+            }
+          }
+        })
+        if (error) throw error
+      }
+    } catch (err) {
+      setErrorAuth(err.message || 'Error al iniciar sesión. Revisa tu celular y PIN.')
+    } finally {
+      setEnviandoAuth(false)
+    }
   }
 
-  async function manejarAcceso(e) {
+  const cambiarPin = async (e) => {
     e.preventDefault()
-    setError('')
-    const celLimpio = celular.replace(/\D/g, '')
-    if (celLimpio.length < 7) return setError('Escribe un número de celular válido.')
-    if (!/^\d{4}$/.test(pin)) return setError('El PIN debe tener exactamente 4 números.')
-
-    setEnviando(true)
-    const email = celularAEmail(celLimpio)
-    const password = pinAPassword(pin)
-
-    if (modo === 'login') {
-      const { error } = await supabase.auth.signInWithPassword({ email, password })
-      if (error) setError('Celular o PIN incorrectos. Revisa e intenta de nuevo.')
-    } else {
-      if (!nombre.trim()) { setEnviando(false); return setError('Escribe el nombre de tu negocio.') }
-      if (!respuesta.trim()) { setEnviando(false); return setError('Escribe tu respuesta de seguridad.') }
-
-      const { data, error: signUpError } = await supabase.auth.signUp({ email, password })
-      if (signUpError) {
-        setError('Este número ya está registrado o hubo un problema.')
-      } else if (data.user) {
-        const slugBase = nombre.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-')
-        const slug = `${slugBase}-${celLimpio.slice(-4)}`
-        const { error: dbError } = await supabase.from('negocios').insert({
-          id: data.user.id,
-          nombre: nombre.trim(),
-          slug,
-          celular: celLimpio,
-          whatsapp: celLimpio,
-          pregunta_seguridad: pregunta,
-          respuesta_seguridad: respuesta.trim().toLowerCase()
-        })
-        if (dbError) setError('Error guardando tu negocio: ' + dbError.message)
-      }
+    setMensajePin('')
+    if (nuevoPin.trim().length < 4) {
+      setMensajePin('El nuevo PIN debe tener mínimo 4 números.')
+      return
     }
-    setEnviando(false)
+    const { error } = await supabase.auth.updateUser({
+      password: pinAPassword(nuevoPin)
+    })
+    if (error) {
+      setMensajePin('No se pudo actualizar el PIN. Intenta con internet.')
+    } else {
+      setNuevoPin('')
+      setMensajePin('¡PIN actualizado correctamente!')
+    }
+  }
+
+  const cerrarSesion = async () => {
+    await supabase.auth.signOut()
+  }
+
+  // --- INVENTARIO ---
+  const agregarCategoria = () => {
+    const limpia = nuevaCat.trim()
+    if (!limpia || categorias.includes(limpia)) return
+    setCategorias([...categorias, limpia])
+    setNuevaCat('')
+  }
+
+  const eliminarCategoria = (cat) => {
+    if (cat === 'General') return
+    setCategorias(categorias.filter((c) => c !== cat))
+  }
+
+  const guardarProducto = (e) => {
+    e.preventDefault()
+    if (!prodNombre.trim() || !prodPrecio) return
+    const fotoPrincipal = prodFotos[0] || ''
+
+    if (editId) {
+      setProductos(
+        productos.map((p) =>
+          p.id === editId
+            ? {
+                ...p,
+                nombre: prodNombre.trim(),
+                categoria: prodCat,
+                precio: Number(prodPrecio),
+                stock: Number(prodStock) || 0,
+                foto: fotoPrincipal,
+                fotos: prodFotos
+              }
+            : p
+        )
+      )
+      setEditId(null)
+    } else {
+      setProductos([
+        {
+          id: Date.now().toString(),
+          nombre: prodNombre.trim(),
+          categoria: prodCat,
+          precio: Number(prodPrecio),
+          stock: Number(prodStock) || 0,
+          foto: fotoPrincipal,
+          fotos: prodFotos
+        },
+        ...productos
+      ])
+    }
+    setProdNombre('')
+    setProdPrecio('')
+    setProdStock('')
+    setProdFotos([])
+  }
+
+  const editarProducto = (p) => {
+    setEditId(p.id)
+    setProdNombre(p.nombre)
+    setProdCat(p.categoria)
+    setProdPrecio(String(p.precio))
+    setProdStock(String(p.stock))
+    setProdFotos(p.fotos?.length ? p.fotos : p.foto ? [p.foto] : [])
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+
+  const eliminarProducto = (id) => {
+    setProductos(productos.filter((p) => p.id !== id))
+  }
+
+  // --- VENTAS ---
+  const agregarAlCarrito = (prod) => {
+    const existe = carrito.find((c) => c.id === prod.id)
+    if (existe) {
+      setCarrito(carrito.map((c) => (c.id === prod.id ? { ...c, qty: c.qty + 1 } : c)))
+    } else {
+      setCarrito([...carrito, { ...prod, qty: 1 }])
+    }
+  }
+
+  const cambiarQty = (id, delta) => {
+    setCarrito(
+      carrito
+        .map((c) => (c.id === id ? { ...c, qty: c.qty + delta } : c))
+        .filter((c) => c.qty > 0)
+    )
+  }
+
+  const subtotal = carrito.reduce((acc, item) => acc + item.precio * item.qty, 0)
+  const descNum = Math.min(subtotal, Math.max(0, Number(descuento) || 0))
+  const totalVenta = subtotal - descNum
+
+  const registrarVenta = () => {
+    if (carrito.length === 0) return
+    if (metodoPago === 'fiado' && !clienteNombre.trim()) {
+      alert('Escribe el nombre del cliente para guardar en Cartera.')
+      return
+    }
+
+    const ahora = new Date()
+    const fechaVenc = new Date(ahora)
+    fechaVenc.setDate(fechaVenc.getDate() + (Number(diasPlazo) || 15))
+
+    const pagadoHoy =
+      metodoPago === 'fiado'
+        ? Math.min(totalVenta, Math.max(0, Number(abonoInicial) || 0))
+        : totalVenta
+    const saldoPendiente = Math.max(0, totalVenta - pagadoHoy)
+    const numRecibo = generarNumeroRecibo(contadorRecibo)
+
+    const itemsLimpios = carrito.map((i) => ({
+      id: i.id,
+      nombre: i.nombre,
+      qty: i.qty,
+      precio: i.precio
+    }))
+
+    const nuevaVenta = {
+      id: Date.now().toString(),
+      numero: numRecibo,
+      fecha: ahora.toISOString(),
+      items: itemsLimpios,
+      subtotal,
+      descuento: descNum,
+      total: totalVenta,
+      abonadoHoy: pagadoHoy,
+      saldoPendiente,
+      metodo: metodoPago,
+      cliente: clienteNombre.trim() || 'Cliente general',
+      telefono: clienteTel.trim()
+    }
+
+    // Descontar inventario
+    setProductos(
+      productos.map((p) => {
+        const vendido = carrito.find((c) => c.id === p.id)
+        return vendido ? { ...p, stock: Math.max(0, p.stock - vendido.qty) } : p
+      })
+    )
+
+    setVentas([nuevaVenta, ...ventas])
+    setContadorRecibo(contadorRecibo + 1)
+
+    if (metodoPago === 'fiado' && saldoPendiente > 0) {
+      const nuevaDeuda = {
+        id: nuevaVenta.id,
+        cliente: clienteNombre.trim(),
+        telefono: clienteTel.trim(),
+        concepto: itemsLimpios.map((i) => `${i.qty}x ${i.nombre}`).join(', '),
+        total: totalVenta,
+        abonado: pagadoHoy,
+        fecha: ahora.toISOString(),
+        vencimiento: fechaVenc.toISOString(),
+        abonos: pagadoHoy > 0 ? [{ fecha: ahora.toISOString(), monto: pagadoHoy }] : []
+      }
+      setCartera([nuevaDeuda, ...cartera])
+    }
+
+    setReciboActual(nuevaVenta)
+    setCarrito([])
+    setDescuento('')
+    setAbonoInicial('')
+    setClienteNombre('')
+    setClienteTel('')
+    setMetodoPago('efectivo')
+  }
+
+  // --- CARTERA (ABONOS CON RECIBO AUTOMÁTICO) ---
+  const registrarAbono = (id) => {
+    const val = Number(montoAbono)
+    if (!val || val <= 0) return
+
+    const clienteObj = cartera.find((c) => c.id === id)
+    if (!clienteObj) return
+
+    const nuevoAbonado = Math.min(clienteObj.total, clienteObj.abonado + val)
+    const nuevoSaldo = Math.max(0, clienteObj.total - nuevoAbonado)
+    const numRecibo = generarNumeroRecibo(contadorRecibo)
+
+    setCartera(
+      cartera.map((c) =>
+        c.id === id
+          ? {
+              ...c,
+              abonado: nuevoAbonado,
+              abonos: [...c.abonos, { fecha: new Date().toISOString(), monto: val }]
+            }
+          : c
+      )
+    )
+    setContadorRecibo(contadorRecibo + 1)
+
+    // Abre automáticamente el Recibo de Caja por este abono
+    setReciboActual({
+      id: Date.now().toString(),
+      numero: numRecibo,
+      fecha: new Date().toISOString(),
+      cliente: clienteObj.cliente,
+      telefono: clienteObj.telefono,
+      concepto: `Abono a cuenta: ${clienteObj.concepto || 'Compra fiada'}`,
+      total: clienteObj.total,
+      abonadoHoy: val,
+      saldoPendiente: nuevoSaldo
+    })
+
+    setAbonoId(null)
+    setMontoAbono('')
+  }
+
+  const cobrarWhatsapp = (c) => {
+    const saldo = c.total - c.abonado
+    const nombreNeg = user?.user_metadata?.nombre_negocio || 'Mi Negocio'
+    const texto = `Hola ${c.cliente}, te saluda *${nombreNeg}*. Te recordamos tu saldo pendiente de *${formatoPeso(
+      saldo
+    )}* con fecha límite ${new Date(c.vencimiento).toLocaleDateString('es-CO')}. ¡Muchas gracias!`
+    const tel = c.telefono ? c.telefono.replace(/\D/g, '') : ''
+    const url = tel
+      ? `https://wa.me/57${tel}?text=${encodeURIComponent(texto)}`
+      : `https://wa.me/?text=${encodeURIComponent(texto)}`
+    window.open(url, '_blank')
   }
 
   if (cargando) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-950">
-        <p className="text-lg font-semibold text-emerald-600 animate-pulse">Cargando AlDía...</p>
+      <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-300">
+        Cargando AlDía...
       </div>
     )
   }
 
-  // PANTALLA DE INICIO (YA CONECTADO)
-  if (session && negocio) {
+  // --- PANTALLA LOGIN / REGISTRO ---
+  if (!user) {
     return (
-      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 p-4 max-w-md mx-auto">
-        <header className="flex items-center justify-between py-3 mb-6 border-b border-slate-200 dark:border-slate-800">
-          <div>
-            <h1 className="text-xl font-bold text-emerald-600 dark:text-emerald-400">{negocio.nombre}</h1>
-            <p className="text-xs text-slate-500">Cel: {negocio.celular}</p>
-          </div>
-          <div className="flex gap-2">
-            <button onClick={() => setDark(!dark)} className="p-2.5 rounded-xl bg-slate-200 dark:bg-slate-800">
-              {dark ? <Sun className="w-5 h-5 text-amber-400" /> : <Moon className="w-5 h-5 text-slate-700" />}
-            </button>
-            <button onClick={() => supabase.auth.signOut()} className="p-2.5 rounded-xl bg-rose-100 dark:bg-rose-900/40 text-rose-600">
-              <LogOut className="w-5 h-5" />
-            </button>
-          </div>
-        </header>
-
-        <div className="p-6 rounded-2xl bg-emerald-600 text-white shadow-lg text-center space-y-2">
-          <CheckCircle2 className="w-12 h-12 mx-auto" />
-          <h2 className="text-2xl font-bold">¡Conectado a Supabase!</h2>
-          <p className="text-emerald-100 text-sm">
-            Tu negocio ya está guardado en la base de datos. Listo para construir Inventario, Ventas y Cartera.
-          </p>
-        </div>
-      </div>
-    )
-  }
-
-  // PANTALLA DE LOGIN / REGISTRO
-  return (
-    <div className="min-h-screen flex flex-col justify-center p-5 max-w-md mx-auto">
-      <div className="flex justify-between items-center mb-6">
-        <span className="text-2xl font-extrabold text-emerald-600 dark:text-emerald-400">AlDía</span>
-        <button onClick={() => setDark(!dark)} className="p-2.5 rounded-xl bg-slate-200 dark:bg-slate-800">
-          {dark ? <Sun className="w-5 h-5 text-amber-400" /> : <Moon className="w-5 h-5 text-slate-700" />}
-        </button>
-      </div>
-
-      <div className="bg-white dark:bg-slate-900 p-6 rounded-3xl shadow-sm border border-slate-200 dark:border-slate-800">
-        <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 dark:bg-slate-800 rounded-2xl mb-6">
-          <button type="button" onClick={() => { setModo('login'); setError('') }}
-            className={`py-2.5 rounded-xl font-bold text-sm transition ${modo === 'login' ? 'bg-emerald-600 text-white shadow' : 'text-slate-600 dark:text-slate-300'}`}>
-            Entrar
-          </button>
-          <button type="button" onClick={() => { setModo('registro'); setError('') }}
-            className={`py-2.5 rounded-xl font-bold text-sm transition ${modo === 'registro' ? 'bg-emerald-600 text-white shadow' : 'text-slate-600 dark:text-slate-300'}`}>
-            Crear cuenta
-          </button>
-        </div>
-
-        <form onSubmit={manejarAcceso} className="space-y-4">
-          {modo === 'registro' && (
+      <div className="min-h-screen flex items-center justify-center p-4 bg-slate-50 dark:bg-slate-950">
+        <div className="w-full max-w-md bg-white dark:bg-slate-900 rounded-2xl shadow-lg p-6 border border-slate-200 dark:border-slate-800">
+          <div className="flex justify-between items-center mb-6">
             <div>
-              <label className="block text-sm font-semibold mb-1">Nombre de tu negocio</label>
-              <div className="relative">
-                <Store className="w-5 h-5 absolute left-3.5 top-3.5 text-slate-400" />
-                <input type="text" placeholder="Ej: Sábanas Elena" value={nombre} onChange={(e) => setNombre(e.target.value)}
-                  className="w-full pl-11 pr-4 py-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent text-base" />
-              </div>
+              <h1 className="text-2xl font-bold text-emerald-600">AlDía</h1>
+              <p className="text-sm text-slate-500">Tu negocio fácil y ordenado</p>
             </div>
-          )}
-
-          <div>
-            <label className="block text-sm font-semibold mb-1">Número de celular</label>
-            <div className="relative">
-              <Phone className="w-5 h-5 absolute left-3.5 top-3.5 text-slate-400" />
-              <input type="tel" inputMode="numeric" placeholder="Ej: 3101234567" value={celular} onChange={(e) => setCelular(e.target.value)}
-                className="w-full pl-11 pr-4 py-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent text-base" />
-            </div>
+            <button
+              onClick={() => setDark(!dark)}
+              className="p-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200"
+            >
+              {dark ? <Sun size={20} /> : <Moon size={20} />}
+            </button>
           </div>
 
-          <div>
-            <label className="block text-sm font-semibold mb-1">PIN de 4 números</label>
-            <div className="relative">
-              <Lock className="w-5 h-5 absolute left-3.5 top-3.5 text-slate-400" />
-              <input type="password" inputMode="numeric" maxLength={4} placeholder="••••" value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))}
-                className="w-full pl-11 pr-4 py-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent text-xl tracking-widest" />
-            </div>
+          <div className="grid grid-cols-2 gap-2 mb-6 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl">
+            <button
+              type="button"
+              onClick={() => setModoAuth('login')}
+              className={`py-2 rounded-lg font-semibold text-sm ${
+                modoAuth === 'login'
+                  ? 'bg-white dark:bg-slate-700 text-emerald-600 shadow'
+                  : 'text-slate-500'
+              }`}
+            >
+              Entrar
+            </button>
+            <button
+              type="button"
+              onClick={() => setModoAuth('register')}
+              className={`py-2 rounded-lg font-semibold text-sm ${
+                modoAuth === 'register'
+                  ? 'bg-white dark:bg-slate-700 text-emerald-600 shadow'
+                  : 'text-slate-500'
+              }`}
+            >
+              Crear cuenta
+            </button>
           </div>
 
-          {modo === 'registro' && (
-            <>
+          <form onSubmit={handleAuth} className="space-y-4">
+            {modoAuth === 'register' && (
               <div>
-                <label className="block text-sm font-semibold mb-1">Pregunta por si olvidas tu PIN</label>
+                <label className="block text-sm font-medium mb-1">Nombre de tu negocio</label>
                 <div className="relative">
-                  <ShieldQuestion className="w-5 h-5 absolute left-3.5 top-3.5 text-slate-400" />
-                  <select value={pregunta} onChange={(e) => setPregunta(e.target.value)}
-                    className="w-full pl-11 pr-4 py-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm">
-                    {PREGUNTAS.map((p) => <option key={p} value={p}>{p}</option>)}
-                  </select>
+                  <Store size={18} className="absolute left-3 top-3 text-slate-400" />
+                  <input
+                    required
+                    value={negocio}
+                    onChange={(e) => setNegocio(e.target.value)}
+                    placeholder="Ej. Sábanas y Más"
+                    className="w-full pl-10 pr-3 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent"
+                  />
                 </div>
               </div>
-              <div>
-                <label className="block text-sm font-semibold mb-1">Tu respuesta</label>
-                <input type="text" placeholder="Ej: María" value={respuesta} onChange={(e) => setRespuesta(e.target.value)}
-                  className="w-full px-4 py-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent text-base" />
+            )}
+
+            <div>
+              <label className="block text-sm font-medium mb-1">Número de celular</label>
+              <div className="relative">
+                <Phone size={18} className="absolute left-3 top-3 text-slate-400" />
+                <input
+                  required
+                  type="tel"
+                  value={celular}
+                  onChange={(e) => setCelular(e.target.value)}
+                  placeholder="3164847433"
+                  className="w-full pl-10 pr-3 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent"
+                />
               </div>
-            </>
-          )}
+            </div>
 
-          {error && <p className="text-sm font-medium text-rose-600 bg-rose-50 dark:bg-rose-950/50 p-3 rounded-xl">{error}</p>}
+            <div>
+              <label className="block text-sm font-medium mb-1">PIN (4 números)</label>
+              <div className="relative">
+                <Lock size={18} className="absolute left-3 top-3 text-slate-400" />
+                <input
+                  required
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={6}
+                  value={pin}
+                  onChange={(e) => setPin(e.target.value)}
+                  placeholder="••••"
+                  className="w-full pl-10 pr-3 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent"
+                />
+              </div>
+            </div>
 
-          <button type="submit" disabled={enviando}
-            className="w-full py-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-lg shadow-md disabled:opacity-50">
-            {enviando ? 'Un momento...' : modo === 'login' ? 'Entrar a mi negocio' : 'Crear mi negocio'}
-          </button>
-        </form>
+            {modoAuth === 'register' && (
+              <div>
+                <label className="block text-sm font-medium mb-1">
+                  Palabra de seguridad (por si olvidas tu PIN)
+                </label>
+                <div className="relative">
+                  <ShieldQuestion size={18} className="absolute left-3 top-3 text-slate-400" />
+                  <input
+                    required
+                    value={respuesta}
+                    onChange={(e) => setRespuesta(e.target.value)}
+                    placeholder="Ej. Nombre de tu mamá o mascota"
+                    className="w-full pl-10 pr-3 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent"
+                  />
+                </div>
+              </div>
+            )}
+
+            {errorAuth && (
+              <p className="text-sm text-red-600 bg-red-50 dark:bg-red-950/40 p-3 rounded-xl">
+                {errorAuth}
+              </p>
+            )}
+
+            <button
+              disabled={enviandoAuth}
+              className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-base"
+            >
+              {enviandoAuth
+                ? 'Procesando...'
+                : modoAuth === 'login'
+                ? 'Entrar a mi negocio'
+                : 'Crear mi negocio'}
+            </button>
+          </form>
+        </div>
       </div>
-    </div>
+    )
+  }
+
+  // --- RESUMEN DEL DÍA ---
+  const hoyStr = new Date().toLocaleDateString('es-CO')
+  const ventasHoy = ventas.filter(
+    (v) => new Date(v.fecha).toLocaleDateString('es-CO') === hoyStr
   )
-}
+  const totalHoy = ventasHoy.reduce((acc, v) => acc + v.total, 0)
+  const totalPorCobrar = cartera.reduce((acc, c) => acc + (c.total - c.abonado), 0)
+
+  const productosFiltrados = productos.filter((p) => {
+    const matchCat = catFiltro === 'Todas' || p.categoria === catFiltro
+    const matchText = p.nombre.toLowerCase().includes(busqueda.toLowerCase())
+    return matchCat && matchText
+  })
+
+  const nombreNegocio = user?.user_metadata?.nombre_negocio || 'Mi Negocio'
+
+  return (
+    <div className="min-h-screen pb-24 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+      {/* HEADER */}
+      <header className="sticky top-0 z-20 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-4 py-3 flex items-center justify-between">
+        <div className="flex items-center gap-3">
+          {logoNegocio && (
+            <img src={logoNegocio} alt="Logo" className="w-10 h-10 rounded-xl object-cover" />
+          )}
+          <div>
+            <h1 className="font-bold text-lg text-emerald-600 leading-tight">{nombreNegocio}</h1>
+            <div className="flex items-center gap-2 text-xs text-slate-500">
+              <span className={`inline-flex items-center gap-1 ${online ? 'text-emerald-600' : 'text-amber-500'}`}>
+                {online ? <Wifi size={12} /> : <WifiOff size={12} />}
+                {online ? 'En línea' : 'Sin internet'}
+              </span>
+              <span className={`inline-flex items-center gap-1 ${sincronizado ? 'text-emerald-600' : 'text-amber-500'}`}>
+                {sincronizado ? <Cloud size={12} /> : <CloudOff size={12} />}
+                {sincronizado ? 'Guardado en nube' : 'Pendiente subir'}
+              </span>
+            </div>
+          </div>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => setDark(!dark)}
+            className="p-2.5 rounded-xl bg-slate-100 dark:bg-slate-800"
+          >
+            {dark ? <Sun size={18} /> : <Moon size={18} />}
+          </button>
+          <button
+            onClick={cerrarSesion}
+            className="p-2.5 rounded-xl bg-red-50 dark:bg-red-950/40 text-red-600"
+          >
+            <LogOut size={18} />
+          </button>
+        </div>
+      </header>
+
+      <main className="max-w-3xl mx-auto p-4 space-y-4">
+        {/* ================= PESTAÑA VENDER ================= */}
+        {tab === 'vender' && (
+          <>
+            <div className="relative">
+              <Search size={18} className="absolute left-3 top-3 text-slate-400" />
+              <input
+                value={busqueda}
+                onChange={(e) => setBusqueda(e.target.value)}
+                placeholder="Buscar producto..."
+                className="w-full pl-10 pr-3 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+              />
+            </div>
+
+            <div className="flex gap-2 overflow-x-auto pb-1">
+              {['Todas', ...categorias].map((cat) => (
+                <button
+                  key={cat}
+                  onClick={() => setCatFiltro(cat)}
+                  className={`px-3 py-1.5 rounded-full text-sm font-medium whitespace-nowrap ${
+                    catFiltro === cat
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800'
+                  }`}
+                >
+                  {cat}
+                </button>
+              ))}
+            </div>
+
+            {productosFiltrados.length === 0 ? (
+              <div className="text-center py-10 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800">
+                <Package size={40} className="mx-auto text-slate-400 mb-2" />
+                <p className="font-medium">No tienes productos todavía</p>
+                <button
+                  onClick={() => setTab('inventario')}
+                  className="mt-3 px-4 py-2 rounded-xl bg-emerald-600 text-white font-semibold text-sm"
+                >
+                  Ir a crear mi primer producto
+                </button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                {productosFiltrados.map((p) => {
+                  const fotoPortada = p.fotos?.[0] || p.foto
+                  return (
+                    <button
+                      key={p.id}
+                      onClick={() => agregarAlCarrito(p)}
+                      className="text-left bg-white dark:bg-slate-900 rounded-2xl p-3 border border-slate-200 dark:border-slate-800 hover:border-emerald-500 transition flex flex-col justify-between"
+                    >
+                      {fotoPortada ? (
+                        <img
+                          src={fotoPortada}
+                          alt={p.nombre}
+                          className="w-full h-24 object-contain rounded-xl mb-2 bg-slate-50 dark:bg-slate-800"
+                        />
+                      ) : (
+                        <div className="w-full h-20 rounded-xl bg-slate-100 dark:bg-slate-800 mb-2 flex items-center justify-center text-slate-400">
+                          <Package size={28} />
+                        </div>
+                      )}
+                      <div>
+                        <span className="text-xs text-slate-500">{p.categoria}</span>
+                        <h3 className="font-semibold text-sm leading-tight">{p.nombre}</h3>
+                        <div className="flex justify-between items-center mt-1">
+                          <span className="font-bold text-emerald-600">{formatoPeso(p.precio)}</span>
+                          <span className="text-xs text-slate-500">Disp: {p.stock}</span>
+                        </div>
+                      </div>
+                    </button>
+                  )
+                })}
+              </div>
+            )}
+
+            {/* CARRITO */}
+            {carrito.length > 0 && (
+              <div className="bg-white dark:bg-slate-900 rounded-2xl p-4 border-2 border-emerald-500 space-y-3">
+                <h2 className="font-bold text-base">Venta actual</h2>
+                {carrito.map((item) => (
+                  <div key={item.id} className="flex items-center justify-between gap-2 text-sm">
+                    <div className="flex-1">
+                      <p className="font-medium">{item.nombre}</p>
+                      <p className="text-slate-500">{formatoPeso(item.precio)} c/u</p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        onClick={() => cambiarQty(item.id, -1)}
+                        className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800"
+                      >
+                        <Minus size={16} />
+                      </button>
+                      <span className="font-bold w-6 text-center">{item.qty}</span>
+                      <button
+                        onClick={() => cambiarQty(item.id, 1)}
+                        className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800"
+                      >
+                        <Plus size={16} />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+
+                <div className="border-t border-slate-200 dark:border-slate-800 pt-3 space-y-2">
+                  <div className="flex items-center justify-between gap-3">
+                    <label className="text-sm font-medium">Descuento negociado ($)</label>
+                    <input
+                      type="number"
+                      value={descuento}
+                      onChange={(e) => setDescuento(e.target.value)}
+                      placeholder="0"
+                      className="w-32 px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent text-right"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2 pt-1">
+                    <input
+                      value={clienteNombre}
+                      onChange={(e) => setClienteNombre(e.target.value)}
+                      placeholder={metodoPago === 'fiado' ? 'Nombre cliente *' : 'Nombre cliente (opcional)'}
+                      className="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent text-sm"
+                    />
+                    <input
+                      value={clienteTel}
+                      onChange={(e) => setClienteTel(e.target.value)}
+                      placeholder="WhatsApp cliente"
+                      className="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent text-sm"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2 pt-1">
+                    {['efectivo', 'transferencia', 'fiado'].map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => setMetodoPago(m)}
+                        className={`py-2 rounded-xl text-sm font-semibold capitalize ${
+                          metodoPago === m
+                            ? 'bg-emerald-600 text-white'
+                            : 'bg-slate-100 dark:bg-slate-800'
+                        }`}
+                      >
+                        {m === 'fiado' ? 'Fiado / Abono' : m}
+                      </button>
+                    ))}
+                  </div>
+
+                  {metodoPago === 'fiado' && (
+                    <div className="grid grid-cols-2 gap-2 pt-1">
+                      <div>
+                        <label className="text-xs text-slate-500">¿Cuánto abona hoy? ($)</label>
+                        <input
+                          type="number"
+                          value={abonoInicial}
+                          onChange={(e) => setAbonoInicial(e.target.value)}
+                          placeholder="0"
+                          className="w-full px-3 py-2 rounded-xl border border-emerald-500 bg-transparent text-sm font-semibold"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-xs text-slate-500">Plazo en días</label>
+                        <input
+                          type="number"
+                          value={diasPlazo}
+                          onChange={(e) => setDiasPlazo(e.target.value)}
+                          placeholder="15"
+                          className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent text-sm"
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex justify-between items-center pt-2 text-lg font-bold">
+                    <span>Total venta:</span>
+                    <span className="text-emerald-600">{formatoPeso(totalVenta)}</span>
+                  </div>
+
+                  <button
+                    onClick={registrarVenta}
+                    className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-base"
+                  >
+                    Finalizar venta y generar Recibo
+                  </button>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+
+        {/* ================= PESTAÑA INVENTARIO ================= */}
+        {tab === 'inventario' && (
+          <div className="space-y-4">
+            <div className="bg-white dark:bg-slate-900 rounded-2xl p-4 border border-slate-200 dark:border-slate-800 space-y-3">
+              <h2 className="font-bold">Tus categorías</h2>
+              <div className="flex gap-2">
+                <input
+                  value={nuevaCat}
+                  onChange={(e) => setNuevaCat(e.target.value)}
+                  placeholder="Nueva categoría (ej. Cobijas)"
+                  className="flex-1 px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent text-sm"
+                />
+                <button
+                  onClick={agregarCategoria}
+                  className="px-4 py-2 rounded-xl bg-emerald-600 text-white font-semibold text-sm"
+                >
+                  Agregar
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {categorias.map((c) => (
+                  <span
+                    key={c}
+                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-100 dark:bg-slate-800 text-sm"
+                  >
+                    {c}
+                    {c !== 'General' && (
+                      <button onClick={() => eliminarCategoria(c)} className="text-red-500">
+                        <X size={14} />
+                      </button>
+                    )}
+                  </span>
+                ))}
+              </div>
+            </div>
+
+            <form
+              onSubmit={guardarProducto}
+              className="bg-white dark:bg-slate-900 rounded-2xl p-4 border border-slate-200 dark:border-slate-800 space-y-3"
+            >
+              <h2 className="font-bold">{editId ? 'Editar producto' : 'Agregar producto'}</h2>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
