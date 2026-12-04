@@ -872,3 +872,337 @@ export default function App() {
             >
               <h2 className="font-bold">{editId ? 'Editar producto' : 'Agregar producto'}</h2>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <input
+                  required
+                  value={prodNombre}
+                  onChange={(e) => setProdNombre(e.target.value)}
+                  placeholder="Nombre del producto"
+                  className="px-3 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent"
+                />
+                <select
+                  value={prodCat}
+                  onChange={(e) => setProdCat(e.target.value)}
+                  className="px-3 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                >
+                  {categorias.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  required
+                  type="number"
+                  value={prodPrecio}
+                  onChange={(e) => setProdPrecio(e.target.value)}
+                  placeholder="Precio de venta ($)"
+                  className="px-3 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent"
+                />
+                <input
+                  type="number"
+                  value={prodStock}
+                  onChange={(e) => setProdStock(e.target.value)}
+                  placeholder="Cantidad disponible"
+                  className="px-3 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent"
+                />
+              </div>
+
+              {/* HASTA 7 FOTOS + QUITADOR DE FONDO */}
+              <GestorFotos fotos={prodFotos} onChange={setProdFotos} />
+
+              <div className="flex gap-2">
+                <button className="flex-1 py-2.5 rounded-xl bg-emerald-600 text-white font-bold">
+                  {editId ? 'Guardar cambios' : 'Guardar producto'}
+                </button>
+                {editId && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditId(null)
+                      setProdNombre('')
+                      setProdPrecio('')
+                      setProdStock('')
+                      setProdFotos([])
+                    }}
+                    className="px-4 py-2.5 rounded-xl bg-slate-200 dark:bg-slate-800"
+                  >
+                    Cancelar
+                  </button>
+                )}
+              </div>
+            </form>
+
+            <div className="space-y-2">
+              {productos.map((p) => {
+                const fotoPortada = p.fotos?.[0] || p.foto
+                const totalFotos = p.fotos?.length || (p.foto ? 1 : 0)
+                return (
+                  <div
+                    key={p.id}
+                    className="bg-white dark:bg-slate-900 rounded-2xl p-3 border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3"
+                  >
+                    <div className="flex items-center gap-3">
+                      {fotoPortada ? (
+                        <img
+                          src={fotoPortada}
+                          alt={p.nombre}
+                          className="w-12 h-12 rounded-xl object-contain bg-slate-50"
+                        />
+                      ) : (
+                        <div className="w-12 h-12 rounded-xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-400">
+                          <Package size={20} />
+                        </div>
+                      )}
+                      <div>
+                        <p className="font-semibold">{p.nombre}</p>
+                        <p className="text-xs text-slate-500">
+                          {p.categoria} • {formatoPeso(p.precio)} • Stock: {p.stock}
+                          {totalFotos > 0 ? ` • ${totalFotos} foto(s)` : ''}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex gap-1">
+                      <button
+                        onClick={() => editarProducto(p)}
+                        className="p-2 rounded-xl bg-slate-100 dark:bg-slate-800"
+                      >
+                        <Edit3 size={16} />
+                      </button>
+                      <button
+                        onClick={() => eliminarProducto(p.id)}
+                        className="p-2 rounded-xl bg-red-50 dark:bg-red-950/40 text-red-600"
+                      >
+                        <Trash2 size={16} />
+                      </button>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* ================= PESTAÑA CARTERA ================= */}
+        {tab === 'cartera' && (
+          <div className="space-y-4">
+            <div className="bg-emerald-600 text-white rounded-2xl p-4">
+              <p className="text-sm opacity-90">Total por cobrar en cartera</p>
+              <p className="text-3xl font-bold">{formatoPeso(totalPorCobrar)}</p>
+            </div>
+
+            {cartera.length === 0 ? (
+              <div className="text-center py-10 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 text-slate-500">
+                No tienes clientes fiados pendientes.
+              </div>
+            ) : (
+              cartera.map((c) => {
+                const saldo = c.total - c.abonado
+                const vencido = saldo > 0 && new Date(c.vencimiento) < new Date()
+                return (
+                  <div
+                    key={c.id}
+                    className="bg-white dark:bg-slate-900 rounded-2xl p-4 border border-slate-200 dark:border-slate-800 space-y-2"
+                  >
+                    <div className="flex justify-between items-start">
+                      <div>
+                        <h3 className="font-bold text-base">{c.cliente}</h3>
+                        {c.concepto && <p className="text-xs text-slate-500">{c.concepto}</p>}
+                        <p className="text-xs text-slate-500">
+                          Vence: {new Date(c.vencimiento).toLocaleDateString('es-CO')}
+                          {vencido && <span className="ml-2 text-red-600 font-bold">VENCIDO</span>}
+                        </p>
+                      </div>
+                      <div className="text-right">
+                        <p className={`font-bold text-lg ${saldo === 0 ? 'text-emerald-600' : 'text-red-600'}`}>
+                          {saldo === 0 ? 'PAGADO' : formatoPeso(saldo)}
+                        </p>
+                        <p className="text-xs text-slate-500">Total: {formatoPeso(c.total)}</p>
+                      </div>
+                    </div>
+
+                    {saldo > 0 && (
+                      <div className="flex flex-wrap gap-2 pt-2">
+                        {abonoId === c.id ? (
+                          <div className="flex gap-2 w-full">
+                            <input
+                              type="number"
+                              value={montoAbono}
+                              onChange={(e) => setMontoAbono(e.target.value)}
+                              placeholder="Valor del abono"
+                              className="flex-1 px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent text-sm"
+                            />
+                            <button
+                              onClick={() => registrarAbono(c.id)}
+                              className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-sm font-semibold"
+                            >
+                              Abonar y Recibo
+                            </button>
+                            <button
+                              onClick={() => setAbonoId(null)}
+                              className="px-3 py-1.5 rounded-xl bg-slate-200 dark:bg-slate-800 text-sm"
+                            >
+                              X
+                            </button>
+                          </div>
+                        ) : (
+                          <>
+                            <button
+                              onClick={() => setAbonoId(c.id)}
+                              className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-sm font-semibold"
+                            >
+                              Registrar abono
+                            </button>
+                            <button
+                              onClick={() => cobrarWhatsapp(c)}
+                              className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm font-semibold inline-flex items-center gap-1.5"
+                            >
+                              <Share2 size={14} /> Cobrar por WhatsApp
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )
+              })
+            )}
+          </div>
+        )}
+
+        {/* ================= PESTAÑA PRÉSTAMOS ================= */}
+        {tab === 'prestamos' && (
+          <Prestamos
+            prestamos={prestamos}
+            onChange={setPrestamos}
+            nombreNegocio={nombreNegocio}
+          />
+        )}
+
+        {/* ================= PESTAÑA RESUMEN ================= */}
+        {tab === 'resumen' && (
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 gap-3">
+              <div className="bg-white dark:bg-slate-900 rounded-2xl p-4 border border-slate-200 dark:border-slate-800">
+                <p className="text-xs text-slate-500">Vendido hoy</p>
+                <p className="text-2xl font-bold text-emerald-600">{formatoPeso(totalHoy)}</p>
+                <p className="text-xs text-slate-500">{ventasHoy.length} ventas</p>
+              </div>
+              <div className="bg-white dark:bg-slate-900 rounded-2xl p-4 border border-slate-200 dark:border-slate-800">
+                <p className="text-xs text-slate-500">Por cobrar</p>
+                <p className="text-2xl font-bold text-red-600">{formatoPeso(totalPorCobrar)}</p>
+              </div>
+            </div>
+
+            {/* Logo */}
+            <div className="bg-white dark:bg-slate-900 rounded-2xl p-4 border border-slate-200 dark:border-slate-800 space-y-2">
+              <h3 className="font-bold text-sm">Logo para tus recibos de caja</h3>
+              <label className="cursor-pointer inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm font-medium">
+                <Upload size={16} />
+                Subir logo del negocio
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0]
+                    if (file) setLogoNegocio(await comprimirLogo(file))
+                  }}
+                />
+              </label>
+            </div>
+
+            {/* Cambiar PIN */}
+            <form
+              onSubmit={cambiarPin}
+              className="bg-white dark:bg-slate-900 rounded-2xl p-4 border border-slate-200 dark:border-slate-800 space-y-2"
+            >
+              <h3 className="font-bold text-sm flex items-center gap-2">
+                <KeyRound size={16} className="text-emerald-600" />
+                Cambiar mi PIN de acceso
+              </h3>
+              <div className="flex gap-2">
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={6}
+                  value={nuevoPin}
+                  onChange={(e) => setNuevoPin(e.target.value)}
+                  placeholder="Nuevo PIN (4 números)"
+                  className="flex-1 px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent text-sm"
+                />
+                <button className="px-4 py-2 rounded-xl bg-emerald-600 text-white font-semibold text-sm">
+                  Actualizar
+                </button>
+              </div>
+              {mensajePin && <p className="text-xs text-emerald-600 font-medium">{mensajePin}</p>}
+            </form>
+
+            {/* Últimas ventas */}
+            <div className="space-y-2">
+              <h3 className="font-bold">Últimas ventas (reimprimir recibo)</h3>
+              {ventas.map((v) => (
+                <div
+                  key={v.id}
+                  className="bg-white dark:bg-slate-900 rounded-2xl p-3 border border-slate-200 dark:border-slate-800 flex justify-between items-center"
+                >
+                  <div>
+                    <p className="font-semibold text-sm">
+                      {v.numero || 'RC'} • {v.cliente}
+                    </p>
+                    <p className="text-xs text-slate-500">
+                      {new Date(v.fecha).toLocaleString('es-CO')} • {v.metodo.toUpperCase()}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="font-bold text-emerald-600">{formatoPeso(v.total)}</span>
+                    <button
+                      onClick={() => setReciboActual(v)}
+                      className="p-2 rounded-xl bg-slate-100 dark:bg-slate-800"
+                      title="Ver Recibo de Caja"
+                    >
+                      <Printer size={16} />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </main>
+
+      {/* MODAL RECIBO DE CAJA / COMPROBANTE DE PAGO Y ABONO */}
+      <ReciboCaja
+        recibo={reciboActual}
+        nombreNegocio={nombreNegocio}
+        logoNegocio={logoNegocio}
+        onCerrar={() => setReciboActual(null)}
+      />
+
+      {/* BARRA DE NAVEGACIÓN INFERIOR (5 PESTAÑAS) */}
+      <nav className="fixed bottom-0 inset-x-0 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 grid grid-cols-5 py-2 z-30">
+        {[
+          { id: 'vender', label: 'Vender', icon: ShoppingCart },
+          { id: 'inventario', label: 'Inventario', icon: Package },
+          { id: 'cartera', label: 'Cartera', icon: Wallet },
+          { id: 'prestamos', label: 'Préstamos', icon: ClipboardList },
+          { id: 'resumen', label: 'Resumen', icon: BarChart3 }
+        ].map((item) => {
+          const Icon = item.icon
+          const active = tab === item.id
+          return (
+            <button
+              key={item.id}
+              onClick={() => setTab(item.id)}
+              className={`flex flex-col items-center gap-1 text-[11px] font-semibold ${
+                active ? 'text-emerald-600' : 'text-slate-500'
+              }`}
+            >
+              <Icon size={19} />
+              {item.label}
+            </button>
+          )
+        })}
+      </nav>
+    </div>
+  )
+}
