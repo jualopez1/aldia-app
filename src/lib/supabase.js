@@ -1,10 +1,6 @@
 import { createClient } from '@supabase/supabase-js'
 
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL
-const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY
+const supabaseUrl = 'https://gkxqwxkpwadofppkkawz.supabase.co'
+const supabaseAnonKey = 'sb_publishable_AnLOBrZ5ZpfBQ9zqjIgVYw_wj6S9JPl'
 
 export const supabase = createClient(supabaseUrl, supabaseAnonKey)
-
-// Convierte celular + PIN de 4 dígitos al formato interno de Supabase Auth
-export const celularAEmail = (celular) => `${celular.replace(/\D/g, '')}@aldia.app`
-export const pinAPassword = (pin) => `${pin.trim()}aldia`
