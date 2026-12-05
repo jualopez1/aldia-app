@@ -1,9 +1,10 @@
 import { useState } from 'react'
-import { Camera, Image as ImageIcon, X, Loader2 } from 'lucide-react'
+import { Camera, Image as ImageIcon, X, Loader2, Sparkles } from 'lucide-react'
 
 const MAX_FOTOS = 7
 
-const comprimirFoto = (file) =>
+// Comprime y mejora automáticamente luz, contraste y color
+const comprimirYMejorarFoto = (file) =>
   new Promise((resolve, reject) => {
     const reader = new FileReader()
     reader.onload = (e) => {
@@ -15,8 +16,9 @@ const comprimirFoto = (file) =>
         canvas.width = Math.round(img.width * scale)
         canvas.height = Math.round(img.height * scale)
         const ctx = canvas.getContext('2d')
+        ctx.filter = 'brightness(1.06) contrast(1.08) saturate(1.06)'
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
-        resolve(canvas.toDataURL('image/jpeg', 0.82))
+        resolve(canvas.toDataURL('image/jpeg', 0.84))
       }
       img.onerror = reject
       img.src = e.target.result
@@ -25,8 +27,32 @@ const comprimirFoto = (file) =>
     reader.readAsDataURL(file)
   })
 
+// Aplica fondo sólido (blanco o gris estudio) sobre imagen sin fondo
+const aplicarFondoSolido = (blobSinFondo, colorHex) =>
+  new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(blobSinFondo)
+    const img = new Image()
+    img.onload = () => {
+      const canvas = document.createElement('canvas')
+      canvas.width = img.width
+      canvas.height = img.height
+      const ctx = canvas.getContext('2d')
+      ctx.fillStyle = colorHex
+      ctx.fillRect(0, 0, canvas.width, canvas.height)
+      ctx.drawImage(img, 0, 0)
+      URL.revokeObjectURL(url)
+      resolve(canvas.toDataURL('image/jpeg', 0.88))
+    }
+    img.onerror = (err) => {
+      URL.revokeObjectURL(url)
+      reject(err)
+    }
+    img.src = url
+  })
+
 export default function GestorFotos({ fotos = [], onChange }) {
   const [procesando, setProcesando] = useState(false)
+  const [quitandoFondoIdx, setQuitandoFondoIdx] = useState(null)
   const [fotoZoom, setFotoZoom] = useState(null)
 
   const manejarArchivos = async (e) => {
@@ -41,7 +67,7 @@ export default function GestorFotos({ fotos = [], onChange }) {
       const seleccionados = archivos.slice(0, espacio)
       const nuevas = []
       for (const archivo of seleccionados) {
-        const dataUrl = await comprimirFoto(archivo)
+        const dataUrl = await comprimirYMejorarFoto(archivo)
         nuevas.push(dataUrl)
       }
       onChange([...fotos, ...nuevas])
@@ -50,6 +76,21 @@ export default function GestorFotos({ fotos = [], onChange }) {
     } finally {
       setProcesando(false)
       e.target.value = ''
+    }
+  }
+
+  const cambiarFondo = async (idx, colorHex) => {
+    if (quitandoFondoIdx !== null) return
+    setQuitandoFondoIdx(idx)
+    try {
+      const { removeBackground } = await import('@imgly/background-removal')
+      const blobSinFondo = await removeBackground(fotos[idx])
+      const fotoFinal = await aplicarFondoSolido(blobSinFondo, colorHex)
+      onChange(fotos.map((f, i) => (i === idx ? fotoFinal : f)))
+    } catch {
+      alert('No se pudo quitar el fondo en este dispositivo. Intenta con buena conexión a internet.')
+    } finally {
+      setQuitandoFondoIdx(null)
     }
   }
 
@@ -70,9 +111,10 @@ export default function GestorFotos({ fotos = [], onChange }) {
         <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
           Fotos del producto ({fotos.length}/{MAX_FOTOS})
         </span>
-        {procesando && (
+        {(procesando || quitandoFondoIdx !== null) && (
           <span className="inline-flex items-center gap-1 text-xs text-emerald-600 font-medium">
-            <Loader2 size={14} className="animate-spin" /> Procesando...
+            <Loader2 size={14} className="animate-spin" />
+            {quitandoFondoIdx !== null ? 'Mejorando fondo...' : 'Optimizando foto...'}
           </span>
         )}
       </div>
@@ -108,39 +150,63 @@ export default function GestorFotos({ fotos = [], onChange }) {
       )}
 
       {fotos.length > 0 && (
-        <div className="grid grid-cols-4 gap-2 pt-1">
+        <div className="grid grid-cols-3 gap-2 pt-1">
           {fotos.map((src, idx) => (
             <div
               key={idx}
-              className="relative group rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 overflow-hidden aspect-square flex items-center justify-center"
+              className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 overflow-hidden flex flex-col"
             >
-              <img
-                src={src}
-                alt={`Foto ${idx + 1}`}
-                onClick={() => setFotoZoom(src)}
-                className="w-full h-full object-contain cursor-pointer"
-              />
-              {idx === 0 ? (
-                <span className="absolute bottom-1 left-1 text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-600 text-white">
-                  Portada
-                </span>
-              ) : (
+              <div className="relative aspect-square flex items-center justify-center bg-slate-100 dark:bg-slate-900">
+                <img
+                  src={src}
+                  alt={`Foto ${idx + 1}`}
+                  onClick={() => setFotoZoom(src)}
+                  className="w-full h-full object-contain cursor-pointer"
+                />
+                {idx === 0 ? (
+                  <span className="absolute bottom-1 left-1 text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-600 text-white">
+                    Portada
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => marcarPortada(idx)}
+                    className="absolute bottom-1 left-1 text-[9px] font-semibold px-1.5 py-0.5 rounded bg-black/65 text-white"
+                  >
+                    Principal
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={() => marcarPortada(idx)}
-                  className="absolute bottom-1 left-1 text-[9px] font-semibold px-1.5 py-0.5 rounded bg-black/60 text-white"
+                  onClick={() => eliminarFoto(idx)}
+                  className="absolute top-1 right-1 p-0.5 rounded-full bg-red-600 text-white shadow"
+                  title="Quitar foto"
                 >
-                  Principal
+                  <X size={12} />
                 </button>
-              )}
-              <button
-                type="button"
-                onClick={() => eliminarFoto(idx)}
-                className="absolute top-1 right-1 p-0.5 rounded-full bg-red-600 text-white shadow"
-                title="Quitar foto"
-              >
-                <X size={12} />
-              </button>
+              </div>
+
+              {/* Botones de fondo estudio: Blanco o Gris */}
+              <div className="grid grid-cols-2 border-t border-slate-200 dark:border-slate-700 text-[10px] font-bold">
+                <button
+                  type="button"
+                  disabled={quitandoFondoIdx !== null}
+                  onClick={() => cambiarFondo(idx, '#FFFFFF')}
+                  className="py-1.5 bg-white text-slate-700 hover:bg-slate-50 border-r border-slate-200 inline-flex items-center justify-center gap-0.5 disabled:opacity-50"
+                  title="Quitar fondo y dejar blanco"
+                >
+                  <Sparkles size={10} className="text-emerald-600" /> Blanco
+                </button>
+                <button
+                  type="button"
+                  disabled={quitandoFondoIdx !== null}
+                  onClick={() => cambiarFondo(idx, '#E2E8F0')}
+                  className="py-1.5 bg-slate-200 text-slate-800 hover:bg-slate-300 inline-flex items-center justify-center gap-0.5 disabled:opacity-50"
+                  title="Quitar fondo y dejar gris estudio"
+                >
+                  <Sparkles size={10} className="text-slate-600" /> Gris
+                </button>
+              </div>
             </div>
           ))}
         </div>
@@ -149,7 +215,7 @@ export default function GestorFotos({ fotos = [], onChange }) {
       {fotoZoom && (
         <div
           onClick={() => setFotoZoom(null)}
-          className="fixed inset-0 z-[60] bg-black/90 flex items-center justify-center p-4"
+          className="fixed inset-0 z-[60] bg-black/95 flex items-center justify-center p-4"
         >
           <button
             type="button"
