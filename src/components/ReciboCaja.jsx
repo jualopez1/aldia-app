@@ -20,6 +20,12 @@ export default function ReciboCaja({ recibo, nombreNegocio, logoNegocio, onCerra
     dateStyle: 'medium',
     timeStyle: 'short'
   })
+  const fechaVencimiento =
+    !pagadoTotal && recibo.vencimiento
+      ? new Date(recibo.vencimiento).toLocaleDateString('es-CO', {
+          dateStyle: 'medium'
+        })
+      : null
 
   const detalleTexto =
     recibo.concepto ||
@@ -53,7 +59,8 @@ export default function ReciboCaja({ recibo, nombreNegocio, logoNegocio, onCerra
     }
 
     const lineasConcepto = dividirLineas(detalleTexto, ancho - margen * 2, '22px Arial, sans-serif')
-    const altoDinamico = 690 + lineasConcepto.length * 30
+    const extraVencimiento = fechaVencimiento ? 42 : 0
+    const altoDinamico = 690 + lineasConcepto.length * 30 + extraVencimiento
     canvas.width = ancho
     canvas.height = altoDinamico
 
@@ -72,7 +79,7 @@ export default function ReciboCaja({ recibo, nombreNegocio, logoNegocio, onCerra
     ctx.fillStyle = '#0F172A'
     ctx.font = 'bold 34px Arial, sans-serif'
     ctx.textAlign = 'center'
-    ctx.fillText(nombreNegocio || 'Mi Negocio', ancho / 2, y)
+    ctx.fillText(nombreNegocio || 'AlDía', ancho / 2, y)
 
     y += 32
     ctx.fillStyle = '#475569'
@@ -175,11 +182,12 @@ export default function ReciboCaja({ recibo, nombreNegocio, logoNegocio, onCerra
       ctx.textAlign = 'center'
       ctx.fillText('PAGADO EN SU TOTALIDAD ($0 PENDIENTE)', ancho / 2, y + 39)
     } else {
+      const altoCajaRoja = fechaVencimiento ? 98 : 68
       ctx.fillStyle = '#FEF2F2'
-      ctx.fillRect(margen, y, ancho - margen * 2, 68)
+      ctx.fillRect(margen, y, ancho - margen * 2, altoCajaRoja)
       ctx.strokeStyle = '#DC2626'
       ctx.lineWidth = 2.5
-      ctx.strokeRect(margen, y, ancho - margen * 2, 68)
+      ctx.strokeRect(margen, y, ancho - margen * 2, altoCajaRoja)
 
       ctx.fillStyle = '#DC2626'
       ctx.font = 'bold 24px Arial, sans-serif'
@@ -187,6 +195,14 @@ export default function ReciboCaja({ recibo, nombreNegocio, logoNegocio, onCerra
       ctx.fillText('SALDO PENDIENTE:', margen + 18, y + 42)
       ctx.textAlign = 'right'
       ctx.fillText(formatoPeso(saldoPendiente), ancho - margen - 18, y + 42)
+
+      if (fechaVencimiento) {
+        ctx.fillStyle = '#991B1B'
+        ctx.font = 'bold 19px Arial, sans-serif'
+        ctx.textAlign = 'left'
+        ctx.fillText(`Fecha límite de pago: ${fechaVencimiento}`, margen + 18, y + 78)
+      }
+      y += extraVencimiento
     }
 
     // Pie de página
@@ -260,7 +276,7 @@ export default function ReciboCaja({ recibo, nombreNegocio, logoNegocio, onCerra
   return (
     <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4 overflow-y-auto">
       <div className="w-full max-w-md my-auto space-y-3">
-        {/* ÁREA AISLADA DEL RECIBO (CERO BOTONES NI BASURA WEB ADENTRO) */}
+        {/* ÁREA AISLADA DEL RECIBO */}
         <div ref={areaReciboRef}>
           <div
             style={{
@@ -296,7 +312,7 @@ export default function ReciboCaja({ recibo, nombreNegocio, logoNegocio, onCerra
                 />
               )}
               <div style={{ fontSize: '20px', fontWeight: 'bold', color: '#0F172A' }}>
-                {nombreNegocio || 'Mi Negocio'}
+                {nombreNegocio || 'AlDía'}
               </div>
               <div
                 style={{
@@ -414,20 +430,39 @@ export default function ReciboCaja({ recibo, nombreNegocio, logoNegocio, onCerra
               ) : (
                 <div
                   style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
                     backgroundColor: '#FEF2F2',
                     border: '1.5px solid #DC2626',
                     borderRadius: '8px',
                     padding: '10px 12px',
-                    color: '#DC2626',
-                    fontWeight: 'bold',
-                    fontSize: '15px'
+                    color: '#DC2626'
                   }}
                 >
-                  <span>SALDO PENDIENTE:</span>
-                  <span>{formatoPeso(saldoPendiente)}</span>
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      fontWeight: 'bold',
+                      fontSize: '15px'
+                    }}
+                  >
+                    <span>SALDO PENDIENTE:</span>
+                    <span>{formatoPeso(saldoPendiente)}</span>
+                  </div>
+                  {fechaVencimiento && (
+                    <div
+                      style={{
+                        marginTop: '6px',
+                        paddingTop: '6px',
+                        borderTop: '1px dashed #FCA5A5',
+                        fontSize: '12px',
+                        fontWeight: 'bold',
+                        color: '#991B1B'
+                      }}
+                    >
+                      Fecha límite de pago: {fechaVencimiento}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
