@@ -8,7 +8,8 @@ import {
   Sun, Moon, LogOut, Store, Phone, Lock, ShieldQuestion,
   ShoppingCart, Package, Wallet, BarChart3, Plus, Minus,
   Trash2, Search, Share2, Printer, Upload, X, Wifi, WifiOff,
-  Edit3, ClipboardList, Cloud, CloudOff, KeyRound
+  Edit3, ClipboardList, Cloud, CloudOff, KeyRound,
+  TrendingDown, AlertTriangle, Send
 } from 'lucide-react'
 
 const formatoPeso = (valor) =>
@@ -70,6 +71,7 @@ export default function App() {
   const [ventas, setVentas] = useState([])
   const [cartera, setCartera] = useState([])
   const [prestamos, setPrestamos] = useState([])
+  const [gastos, setGastos] = useState([])
   const [logoNegocio, setLogoNegocio] = useState('')
   const [contadorRecibo, setContadorRecibo] = useState(1)
 
@@ -85,6 +87,11 @@ export default function App() {
   const [diasPlazo, setDiasPlazo] = useState('15')
   const [reciboActual, setReciboActual] = useState(null)
 
+  // Modal Venta Libre
+  const [modalLibre, setModalLibre] = useState(false)
+  const [libreNombre, setLibreNombre] = useState('')
+  const [librePrecio, setLibrePrecio] = useState('')
+
   // Estado Inventario
   const [nuevaCat, setNuevaCat] = useState('')
   const [editId, setEditId] = useState(null)
@@ -98,6 +105,10 @@ export default function App() {
   const [abonoId, setAbonoId] = useState(null)
   const [montoAbono, setMontoAbono] = useState('')
 
+  // Estado Gastos
+  const [gastoConcepto, setGastoConcepto] = useState('')
+  const [gastoMonto, setGastoMonto] = useState('')
+
   useEffect(() => {
     document.documentElement.classList.toggle('dark', dark)
     localStorage.setItem('aldia_dark', String(dark))
@@ -108,7 +119,7 @@ export default function App() {
       setOnline(true)
       if (user && datosCargadosRef.current) {
         guardarDatosNegocio(user.id, {
-          categorias, productos, ventas, cartera, prestamos, logoNegocio, contadorRecibo
+          categorias, productos, ventas, cartera, prestamos, gastos, logoNegocio, contadorRecibo
         }).then((r) => setSincronizado(r.sincronizado))
       }
     }
@@ -122,7 +133,7 @@ export default function App() {
       window.removeEventListener('online', alConectar)
       window.removeEventListener('offline', alDesconectar)
     }
-  }, [user, categorias, productos, ventas, cartera, prestamos, logoNegocio, contadorRecibo])
+  }, [user, categorias, productos, ventas, cartera, prestamos, gastos, logoNegocio, contadorRecibo])
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
@@ -148,6 +159,7 @@ export default function App() {
         if (datos.ventas) setVentas(datos.ventas)
         if (datos.cartera) setCartera(datos.cartera)
         if (datos.prestamos) setPrestamos(datos.prestamos)
+        if (datos.gastos) setGastos(datos.gastos)
         if (datos.logoNegocio) setLogoNegocio(datos.logoNegocio)
         if (datos.contadorRecibo) setContadorRecibo(datos.contadorRecibo)
       }
@@ -160,11 +172,11 @@ export default function App() {
     if (!user || !datosCargadosRef.current) return
     const temporizador = setTimeout(() => {
       guardarDatosNegocio(user.id, {
-        categorias, productos, ventas, cartera, prestamos, logoNegocio, contadorRecibo
+        categorias, productos, ventas, cartera, prestamos, gastos, logoNegocio, contadorRecibo
       }).then((res) => setSincronizado(res.sincronizado))
     }, 600)
     return () => clearTimeout(temporizador)
-  }, [user, categorias, productos, ventas, cartera, prestamos, logoNegocio, contadorRecibo])
+  }, [user, categorias, productos, ventas, cartera, prestamos, gastos, logoNegocio, contadorRecibo])
 
   const generarNumeroRecibo = (num) => `RC-${String(num).padStart(3, '0')}`
 
@@ -228,7 +240,7 @@ export default function App() {
   // --- INVENTARIO ---
   const agregarCategoria = () => {
     const limpia = nuevaCat.trim()
-    if (!limpia || categorias.includes(limpia)) return
+    if (!limpia || categorias.some((c) => c.toLowerCase() === limpia.toLowerCase())) return
     setCategorias([...categorias, limpia])
     setNuevaCat('')
   }
@@ -294,6 +306,12 @@ export default function App() {
     setProductos(productos.filter((p) => p.id !== id))
   }
 
+  const pedirProveedorWhatsapp = (p) => {
+    const nombreNeg = user?.user_metadata?.nombre_negocio || 'Mi Negocio'
+    const texto = `Hola, te escribe *${nombreNeg}*. Necesito surtir el producto *${p.nombre}* (${p.categoria}). Actualmente me quedan ${p.stock} unidades. ¿Tienes disponibilidad?`
+    window.open(`https://wa.me/?text=${encodeURIComponent(texto)}`, '_blank')
+  }
+
   // --- VENTAS ---
   const agregarAlCarrito = (prod) => {
     const existe = carrito.find((c) => c.id === prod.id)
@@ -302,6 +320,41 @@ export default function App() {
     } else {
       setCarrito([...carrito, { ...prod, qty: 1 }])
     }
+  }
+
+  const agregarVentaLibre = (e) => {
+    e.preventDefault()
+    const precioNum = Number(librePrecio)
+    if (!libreNombre.trim() || !precioNum || precioNum <= 0) return
+    setCarrito([
+      ...carrito,
+      {
+        id: `libre-${Date.now()}`,
+        nombre: libreNombre.trim(),
+        precio: precioNum,
+        qty: 1,
+        esLibre: true
+      }
+    ])
+    setLibreNombre('')
+    setLibrePrecio('')
+    setModalLibre(false)
+  }
+
+  const compartirCatalogoWhatsapp = () => {
+    const disponibles = productos.filter((p) => p.stock > 0)
+    if (disponibles.length === 0) {
+      alert('No tienes productos con stock disponible para compartir.')
+      return
+    }
+    const nombreNeg = user?.user_metadata?.nombre_negocio || 'Mi Negocio'
+    const lineas = disponibles.map(
+      (p) => `• *${p.nombre}* (${p.categoria}) — ${formatoPeso(p.precio)}`
+    )
+    const texto = `✨ *Catálogo disponible - ${nombreNeg}* ✨\n\n${lineas.join(
+      '\n'
+    )}\n\n📲 Escríbeme para hacer tu pedido.`
+    window.open(`https://wa.me/?text=${encodeURIComponent(texto)}`, '_blank')
   }
 
   const cambiarQty = (id, delta) => {
@@ -315,6 +368,21 @@ export default function App() {
   const subtotal = carrito.reduce((acc, item) => acc + item.precio * item.qty, 0)
   const descNum = Math.min(subtotal, Math.max(0, Number(descuento) || 0))
   const totalVenta = subtotal - descNum
+
+  // Clientes conocidos para autocompletado y alerta de deuda
+  const clientesConocidos = Array.from(
+    new Map(
+      [...cartera, ...ventas]
+        .filter((x) => x.cliente && x.cliente !== 'Cliente general')
+        .map((x) => [x.cliente.toLowerCase(), { nombre: x.cliente, telefono: x.telefono || '' }])
+    ).values()
+  )
+
+  const deudaClienteActual = clienteNombre.trim()
+    ? cartera
+        .filter((c) => c.cliente.toLowerCase() === clienteNombre.trim().toLowerCase())
+        .reduce((acc, c) => acc + Math.max(0, c.total - c.abonado), 0)
+    : 0
 
   const registrarVenta = () => {
     if (carrito.length === 0) return
@@ -356,10 +424,10 @@ export default function App() {
       telefono: clienteTel.trim()
     }
 
-    // Descontar inventario
+    // Descontar inventario (solo productos que no son venta libre)
     setProductos(
       productos.map((p) => {
-        const vendido = carrito.find((c) => c.id === p.id)
+        const vendido = carrito.find((c) => !c.esLibre && c.id === p.id)
         return vendido ? { ...p, stock: Math.max(0, p.stock - vendido.qty) } : p
       })
     )
@@ -416,7 +484,6 @@ export default function App() {
     )
     setContadorRecibo(contadorRecibo + 1)
 
-    // Abre automáticamente el Recibo de Caja por este abono
     setReciboActual({
       id: Date.now().toString(),
       numero: numRecibo,
@@ -444,6 +511,28 @@ export default function App() {
       ? `https://wa.me/57${tel}?text=${encodeURIComponent(texto)}`
       : `https://wa.me/?text=${encodeURIComponent(texto)}`
     window.open(url, '_blank')
+  }
+
+  // --- GASTOS ---
+  const registrarGasto = (e) => {
+    e.preventDefault()
+    const montoNum = Number(gastoMonto)
+    if (!gastoConcepto.trim() || !montoNum || montoNum <= 0) return
+    setGastos([
+      {
+        id: Date.now().toString(),
+        concepto: gastoConcepto.trim(),
+        monto: montoNum,
+        fecha: new Date().toISOString()
+      },
+      ...gastos
+    ])
+    setGastoConcepto('')
+    setGastoMonto('')
+  }
+
+  const eliminarGasto = (id) => {
+    setGastos(gastos.filter((g) => g.id !== id))
   }
 
   if (cargando) {
@@ -591,7 +680,12 @@ export default function App() {
   const ventasHoy = ventas.filter(
     (v) => new Date(v.fecha).toLocaleDateString('es-CO') === hoyStr
   )
+  const gastosHoy = gastos.filter(
+    (g) => new Date(g.fecha).toLocaleDateString('es-CO') === hoyStr
+  )
   const totalHoy = ventasHoy.reduce((acc, v) => acc + v.total, 0)
+  const totalGastosHoy = gastosHoy.reduce((acc, g) => acc + g.monto, 0)
+  const netoHoy = totalHoy - totalGastosHoy
   const totalPorCobrar = cartera.reduce((acc, c) => acc + (c.total - c.abonado), 0)
 
   const productosFiltrados = productos.filter((p) => {
@@ -644,30 +738,46 @@ export default function App() {
         {/* ================= PESTAÑA VENDER ================= */}
         {tab === 'vender' && (
           <>
-            <div className="relative">
-              <Search size={18} className="absolute left-3 top-3 text-slate-400" />
-              <input
-                value={busqueda}
-                onChange={(e) => setBusqueda(e.target.value)}
-                placeholder="Buscar producto..."
-                className="w-full pl-10 pr-3 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
-              />
+            <div className="flex gap-2">
+              <div className="relative flex-1">
+                <Search size={18} className="absolute left-3 top-3 text-slate-400" />
+                <input
+                  value={busqueda}
+                  onChange={(e) => setBusqueda(e.target.value)}
+                  placeholder="Buscar producto..."
+                  className="w-full pl-10 pr-3 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                />
+              </div>
+              <button
+                onClick={() => setModalLibre(true)}
+                className="px-3.5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm whitespace-nowrap inline-flex items-center gap-1"
+              >
+                <Plus size={16} /> Venta libre
+              </button>
             </div>
 
-            <div className="flex gap-2 overflow-x-auto pb-1">
-              {['Todas', ...categorias].map((cat) => (
-                <button
-                  key={cat}
-                  onClick={() => setCatFiltro(cat)}
-                  className={`px-3 py-1.5 rounded-full text-sm font-medium whitespace-nowrap ${
-                    catFiltro === cat
-                      ? 'bg-emerald-600 text-white'
-                      : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800'
-                  }`}
-                >
-                  {cat}
-                </button>
-              ))}
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex gap-2 overflow-x-auto pb-1 flex-1">
+                {['Todas', ...categorias].map((cat) => (
+                  <button
+                    key={cat}
+                    onClick={() => setCatFiltro(cat)}
+                    className={`px-3 py-1.5 rounded-full text-sm font-medium whitespace-nowrap ${
+                      catFiltro === cat
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800'
+                    }`}
+                  >
+                    {cat}
+                  </button>
+                ))}
+              </div>
+              <button
+                onClick={compartirCatalogoWhatsapp}
+                className="px-3 py-1.5 rounded-full bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold whitespace-nowrap inline-flex items-center gap-1.5 shrink-0"
+              >
+                <Share2 size={14} /> Catálogo
+              </button>
             </div>
 
             {productosFiltrados.length === 0 ? (
@@ -707,7 +817,9 @@ export default function App() {
                         <h3 className="font-semibold text-sm leading-tight">{p.nombre}</h3>
                         <div className="flex justify-between items-center mt-1">
                           <span className="font-bold text-emerald-600">{formatoPeso(p.precio)}</span>
-                          <span className="text-xs text-slate-500">Disp: {p.stock}</span>
+                          <span className={`text-xs ${p.stock <= 2 ? 'text-amber-600 font-semibold' : 'text-slate-500'}`}>
+                            Disp: {p.stock}
+                          </span>
                         </div>
                       </div>
                     </button>
@@ -723,7 +835,9 @@ export default function App() {
                 {carrito.map((item) => (
                   <div key={item.id} className="flex items-center justify-between gap-2 text-sm">
                     <div className="flex-1">
-                      <p className="font-medium">{item.nombre}</p>
+                      <p className="font-medium">
+                        {item.nombre} {item.esLibre && <span className="text-xs text-emerald-600">(Libre)</span>}
+                      </p>
                       <p className="text-slate-500">{formatoPeso(item.precio)} c/u</p>
                     </div>
                     <div className="flex items-center gap-2">
@@ -757,12 +871,27 @@ export default function App() {
                   </div>
 
                   <div className="grid grid-cols-2 gap-2 pt-1">
-                    <input
-                      value={clienteNombre}
-                      onChange={(e) => setClienteNombre(e.target.value)}
-                      placeholder={metodoPago === 'fiado' ? 'Nombre cliente *' : 'Nombre cliente (opcional)'}
-                      className="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent text-sm"
-                    />
+                    <div>
+                      <input
+                        list="lista-clientes-aldia"
+                        value={clienteNombre}
+                        onChange={(e) => {
+                          const val = e.target.value
+                          setClienteNombre(val)
+                          const encontrado = clientesConocidos.find(
+                            (c) => c.nombre.toLowerCase() === val.toLowerCase()
+                          )
+                          if (encontrado?.telefono) setClienteTel(encontrado.telefono)
+                        }}
+                        placeholder={metodoPago === 'fiado' ? 'Nombre cliente *' : 'Nombre cliente (opcional)'}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent text-sm"
+                      />
+                      <datalist id="lista-clientes-aldia">
+                        {clientesConocidos.map((c) => (
+                          <option key={c.nombre} value={c.nombre} />
+                        ))}
+                      </datalist>
+                    </div>
                     <input
                       value={clienteTel}
                       onChange={(e) => setClienteTel(e.target.value)}
@@ -770,6 +899,13 @@ export default function App() {
                       className="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent text-sm"
                     />
                   </div>
+
+                  {deudaClienteActual > 0 && (
+                    <div className="text-xs bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 px-3 py-2 rounded-xl flex items-center gap-2 font-medium">
+                      <AlertTriangle size={14} />
+                      Este cliente tiene un saldo pendiente en cartera de {formatoPeso(deudaClienteActual)}.
+                    </div>
+                  )}
 
                   <div className="grid grid-cols-3 gap-2 pt-1">
                     {['efectivo', 'transferencia', 'fiado'].map((m) => (
@@ -936,10 +1072,13 @@ export default function App() {
               {productos.map((p) => {
                 const fotoPortada = p.fotos?.[0] || p.foto
                 const totalFotos = p.fotos?.length || (p.foto ? 1 : 0)
+                const stockBajo = p.stock <= 2
                 return (
                   <div
                     key={p.id}
-                    className="bg-white dark:bg-slate-900 rounded-2xl p-3 border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3"
+                    className={`bg-white dark:bg-slate-900 rounded-2xl p-3 border flex items-center justify-between gap-3 ${
+                      stockBajo ? 'border-amber-400 dark:border-amber-600' : 'border-slate-200 dark:border-slate-800'
+                    }`}
                   >
                     <div className="flex items-center gap-3">
                       {fotoPortada ? (
@@ -954,7 +1093,14 @@ export default function App() {
                         </div>
                       )}
                       <div>
-                        <p className="font-semibold">{p.nombre}</p>
+                        <p className="font-semibold flex items-center gap-1.5">
+                          {p.nombre}
+                          {stockBajo && (
+                            <span className="text-[11px] px-2 py-0.5 rounded-full bg-amber-100 text-amber-700 font-bold">
+                              Stock bajo
+                            </span>
+                          )}
+                        </p>
                         <p className="text-xs text-slate-500">
                           {p.categoria} • {formatoPeso(p.precio)} • Stock: {p.stock}
                           {totalFotos > 0 ? ` • ${totalFotos} foto(s)` : ''}
@@ -962,6 +1108,15 @@ export default function App() {
                       </div>
                     </div>
                     <div className="flex gap-1">
+                      {stockBajo && (
+                        <button
+                          onClick={() => pedirProveedorWhatsapp(p)}
+                          className="p-2 rounded-xl bg-amber-50 dark:bg-amber-950/40 text-amber-600"
+                          title="Pedir al proveedor por WhatsApp"
+                        >
+                          <Send size={16} />
+                        </button>
+                      )}
                       <button
                         onClick={() => editarProducto(p)}
                         className="p-2 rounded-xl bg-slate-100 dark:bg-slate-800"
@@ -1088,10 +1243,78 @@ export default function App() {
                 <p className="text-xs text-slate-500">{ventasHoy.length} ventas</p>
               </div>
               <div className="bg-white dark:bg-slate-900 rounded-2xl p-4 border border-slate-200 dark:border-slate-800">
+                <p className="text-xs text-slate-500">Gastos hoy</p>
+                <p className="text-2xl font-bold text-amber-600">{formatoPeso(totalGastosHoy)}</p>
+                <p className="text-xs text-slate-500">{gastosHoy.length} gastos</p>
+              </div>
+              <div className="bg-white dark:bg-slate-900 rounded-2xl p-4 border border-slate-200 dark:border-slate-800">
+                <p className="text-xs text-slate-500">Neto del día</p>
+                <p className={`text-2xl font-bold ${netoHoy >= 0 ? 'text-emerald-600' : 'text-red-600'}`}>
+                  {formatoPeso(netoHoy)}
+                </p>
+              </div>
+              <div className="bg-white dark:bg-slate-900 rounded-2xl p-4 border border-slate-200 dark:border-slate-800">
                 <p className="text-xs text-slate-500">Por cobrar</p>
                 <p className="text-2xl font-bold text-red-600">{formatoPeso(totalPorCobrar)}</p>
               </div>
             </div>
+
+            {/* Registrar gasto */}
+            <form
+              onSubmit={registrarGasto}
+              className="bg-white dark:bg-slate-900 rounded-2xl p-4 border border-slate-200 dark:border-slate-800 space-y-2"
+            >
+              <h3 className="font-bold text-sm flex items-center gap-2">
+                <TrendingDown size={16} className="text-amber-600" />
+                Registrar gasto del negocio
+              </h3>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <input
+                  required
+                  value={gastoConcepto}
+                  onChange={(e) => setGastoConcepto(e.target.value)}
+                  placeholder="Concepto (ej. Bolsas, transporte)"
+                  className="sm:col-span-2 px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent text-sm"
+                />
+                <input
+                  required
+                  type="number"
+                  value={gastoMonto}
+                  onChange={(e) => setGastoMonto(e.target.value)}
+                  placeholder="Valor ($)"
+                  className="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent text-sm"
+                />
+              </div>
+              <button className="w-full py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-semibold text-sm">
+                Guardar gasto
+              </button>
+
+              {gastos.length > 0 && (
+                <div className="pt-2 space-y-1.5">
+                  {gastos.slice(0, 5).map((g) => (
+                    <div
+                      key={g.id}
+                      className="flex justify-between items-center text-xs bg-slate-50 dark:bg-slate-800/60 px-3 py-2 rounded-xl"
+                    >
+                      <div>
+                        <p className="font-semibold">{g.concepto}</p>
+                        <p className="text-slate-500">{new Date(g.fecha).toLocaleDateString('es-CO')}</p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className="font-bold text-amber-600">-{formatoPeso(g.monto)}</span>
+                        <button
+                          type="button"
+                          onClick={() => eliminarGasto(g.id)}
+                          className="text-red-500 p-1"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </form>
 
             {/* Logo */}
             <div className="bg-white dark:bg-slate-900 rounded-2xl p-4 border border-slate-200 dark:border-slate-800 space-y-2">
@@ -1170,6 +1393,41 @@ export default function App() {
         )}
       </main>
 
+      {/* MODAL VENTA LIBRE */}
+      {modalLibre && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <form
+            onSubmit={agregarVentaLibre}
+            className="w-full max-w-sm bg-white dark:bg-slate-900 rounded-2xl p-5 space-y-3 border border-slate-200 dark:border-slate-800"
+          >
+            <div className="flex justify-between items-center">
+              <h3 className="font-bold text-base">Agregar venta libre</h3>
+              <button type="button" onClick={() => setModalLibre(false)} className="text-slate-400">
+                <X size={18} />
+              </button>
+            </div>
+            <input
+              required
+              value={libreNombre}
+              onChange={(e) => setLibreNombre(e.target.value)}
+              placeholder="Producto o concepto"
+              className="w-full px-3 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent text-sm"
+            />
+            <input
+              required
+              type="number"
+              value={librePrecio}
+              onChange={(e) => setLibrePrecio(e.target.value)}
+              placeholder="Valor ($)"
+              className="w-full px-3 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent text-sm"
+            />
+            <button className="w-full py-2.5 rounded-xl bg-emerald-600 text-white font-bold text-sm">
+              Agregar al carrito
+            </button>
+          </form>
+        </div>
+      )}
+
       {/* MODAL RECIBO DE CAJA / COMPROBANTE DE PAGO Y ABONO */}
       <ReciboCaja
         recibo={reciboActual}
@@ -1193,7 +1451,7 @@ export default function App() {
             <button
               key={item.id}
               onClick={() => setTab(item.id)}
-              className={`flex flex-col items-center gap-1 text-[11px] font-semibold ${
+              className={`outline-none focus:outline-none flex flex-col items-center gap-1 text-[11px] font-semibold ${
                 active ? 'text-emerald-600' : 'text-slate-500'
               }`}
             >
