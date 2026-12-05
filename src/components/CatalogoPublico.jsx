@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react'
 import { supabase } from '../lib/supabase'
-import { ShoppingCart, Plus, Minus, Search, X, Package, Send } from 'lucide-react'
+import {
+  ShoppingCart, Plus, Minus, Search, X, Package,
+  Send, ChevronLeft, ChevronRight
+} from 'lucide-react'
 
 const formatoPeso = (valor) =>
   new Intl.NumberFormat('es-CO', {
@@ -17,7 +20,7 @@ export default function CatalogoPublico({ tiendaId }) {
   const [orden, setOrden] = useState('recientes')
   const [carrito, setCarrito] = useState([])
   const [verCarrito, setVerCarrito] = useState(false)
-  const [fotoModal, setFotoModal] = useState(null)
+  const [visor, setVisor] = useState(null) // { producto, idx }
   const [nombreCliente, setNombreCliente] = useState('')
 
   useEffect(() => {
@@ -70,9 +73,16 @@ export default function CatalogoPublico({ tiendaId }) {
     })
 
   const agregar = (p) => {
+    const stockMax = Number(p.stock) || 0
+    if (stockMax <= 0) return
     const existe = carrito.find((c) => c.id === p.id)
     if (existe) {
-      setCarrito(carrito.map((c) => (c.id === p.id ? { ...c, qty: c.qty + 1 } : c)))
+      if (existe.qty >= stockMax) return
+      setCarrito(
+        carrito.map((c) =>
+          c.id === p.id ? { ...c, qty: Math.min(stockMax, c.qty + 1) } : c
+        )
+      )
     } else {
       setCarrito([...carrito, { ...p, qty: 1 }])
     }
@@ -81,9 +91,20 @@ export default function CatalogoPublico({ tiendaId }) {
   const cambiarQty = (id, delta) => {
     setCarrito(
       carrito
-        .map((c) => (c.id === id ? { ...c, qty: c.qty + delta } : c))
+        .map((c) => {
+          if (c.id !== id) return c
+          const stockMax = Number(c.stock) || 1
+          const nuevaQty = Math.min(stockMax, c.qty + delta)
+          return { ...c, qty: nuevaQty }
+        })
         .filter((c) => c.qty > 0)
     )
+  }
+
+  const abrirVisor = (p) => {
+    const lista = p.fotos?.length ? p.fotos : p.foto ? [p.foto] : []
+    if (!lista.length) return
+    setVisor({ producto: p, fotos: lista, idx: 0 })
   }
 
   const totalItems = carrito.reduce((acc, i) => acc + i.qty, 0)
@@ -135,42 +156,39 @@ export default function CatalogoPublico({ tiendaId }) {
         </button>
       </header>
 
-      <main className="max-w-3xl mx-auto p-4 space-y-4">
-        <div className="flex gap-2">
-          <div className="relative flex-1">
-            <Search size={18} className="absolute left-3 top-3 text-slate-400" />
-            <input
-              value={busqueda}
-              onChange={(e) => setBusqueda(e.target.value)}
-              placeholder="Buscar producto..."
-              className="w-full pl-10 pr-3 py-2.5 rounded-xl border border-slate-300 bg-white text-sm"
-            />
-          </div>
+      <main className="max-w-3xl mx-auto p-4 space-y-3">
+        <div className="relative">
+          <Search size={18} className="absolute left-3 top-3 text-slate-400" />
+          <input
+            value={busqueda}
+            onChange={(e) => setBusqueda(e.target.value)}
+            placeholder="Buscar producto..."
+            className="w-full pl-10 pr-3 py-2.5 rounded-xl border border-slate-300 bg-white text-sm"
+          />
+        </div>
+
+        <div className="grid grid-cols-2 gap-2">
+          <select
+            value={catFiltro}
+            onChange={(e) => setCatFiltro(e.target.value)}
+            className="px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-medium"
+          >
+            {categorias.map((cat) => (
+              <option key={cat} value={cat}>
+                {cat === 'Todas' ? 'Categoría: Todas' : cat}
+              </option>
+            ))}
+          </select>
+
           <select
             value={orden}
             onChange={(e) => setOrden(e.target.value)}
-            className="px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-xs font-medium"
+            className="px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-medium"
           >
-            <option value="recientes">Recientes</option>
+            <option value="recientes">Ordenar: Recientes</option>
             <option value="menor">Menor precio</option>
             <option value="mayor">Mayor precio</option>
           </select>
-        </div>
-
-        <div className="flex gap-2 overflow-x-auto pb-1">
-          {categorias.map((cat) => (
-            <button
-              key={cat}
-              onClick={() => setCatFiltro(cat)}
-              className={`px-3 py-1.5 rounded-full text-sm font-medium whitespace-nowrap ${
-                catFiltro === cat
-                  ? 'bg-emerald-600 text-white'
-                  : 'bg-white border border-slate-200'
-              }`}
-            >
-              {cat}
-            </button>
-          ))}
         </div>
 
         {productosFiltrados.length === 0 ? (
@@ -182,43 +200,60 @@ export default function CatalogoPublico({ tiendaId }) {
             {productosFiltrados.map((p) => {
               const foto = p.fotos?.[0] || p.foto
               const enCarrito = carrito.find((c) => c.id === p.id)
+              const stockMax = Number(p.stock) || 0
+              const alLimite = enCarrito && enCarrito.qty >= stockMax
               return (
                 <div
                   key={p.id}
                   className="bg-white rounded-2xl p-3 border border-slate-200 flex flex-col justify-between"
                 >
-                  <div onClick={() => foto && setFotoModal(p)} className="cursor-pointer">
+                  <div onClick={() => abrirVisor(p)} className="cursor-pointer">
                     {foto ? (
                       <img
                         src={foto}
                         alt={p.nombre}
-                        className="w-full h-28 object-contain rounded-xl mb-2 bg-slate-50"
+                        className="w-full h-32 object-contain rounded-xl mb-2 bg-slate-50"
                       />
                     ) : (
-                      <div className="w-full h-24 rounded-xl bg-slate-100 mb-2 flex items-center justify-center text-slate-400">
+                      <div className="w-full h-28 rounded-xl bg-slate-100 mb-2 flex items-center justify-center text-slate-400">
                         <Package size={28} />
                       </div>
                     )}
                     <span className="text-[11px] text-slate-500">{p.categoria}</span>
                     <h3 className="font-semibold text-sm leading-tight">{p.nombre}</h3>
-                    <p className="font-bold text-emerald-600 mt-1">{formatoPeso(p.precio)}</p>
+                    <div className="flex justify-between items-center mt-1">
+                      <p className="font-bold text-emerald-600">{formatoPeso(p.precio)}</p>
+                      <span className="text-[11px] text-slate-500">Disp: {stockMax}</span>
+                    </div>
                   </div>
 
                   {enCarrito ? (
-                    <div className="mt-2 flex items-center justify-between bg-emerald-50 rounded-xl p-1">
-                      <button
-                        onClick={() => cambiarQty(p.id, -1)}
-                        className="p-1.5 rounded-lg bg-white text-emerald-700"
-                      >
-                        <Minus size={14} />
-                      </button>
-                      <span className="font-bold text-sm text-emerald-700">{enCarrito.qty}</span>
-                      <button
-                        onClick={() => cambiarQty(p.id, 1)}
-                        className="p-1.5 rounded-lg bg-white text-emerald-700"
-                      >
-                        <Plus size={14} />
-                      </button>
+                    <div className="mt-2 space-y-1">
+                      <div className="flex items-center justify-between bg-emerald-50 rounded-xl p-1">
+                        <button
+                          onClick={() => cambiarQty(p.id, -1)}
+                          className="p-1.5 rounded-lg bg-white text-emerald-700"
+                        >
+                          <Minus size={14} />
+                        </button>
+                        <span className="font-bold text-sm text-emerald-700">{enCarrito.qty}</span>
+                        <button
+                          disabled={alLimite}
+                          onClick={() => cambiarQty(p.id, 1)}
+                          className={`p-1.5 rounded-lg ${
+                            alLimite
+                              ? 'bg-slate-200 text-slate-400 cursor-not-allowed'
+                              : 'bg-white text-emerald-700'
+                          }`}
+                        >
+                          <Plus size={14} />
+                        </button>
+                      </div>
+                      {alLimite && (
+                        <p className="text-[10px] text-center text-amber-600 font-semibold">
+                          Máx. disponible: {stockMax}
+                        </p>
+                      )}
                     </div>
                   ) : (
                     <button
@@ -235,45 +270,81 @@ export default function CatalogoPublico({ tiendaId }) {
         )}
       </main>
 
-      {/* Modal Galería de Fotos */}
-      {fotoModal && (
-        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-4 space-y-3">
-            <div className="flex justify-between items-center">
-              <h3 className="font-bold">{fotoModal.nombre}</h3>
-              <button onClick={() => setFotoModal(null)}>
-                <X size={20} />
-              </button>
+      {/* VISOR DE FOTOS A PANTALLA COMPLETA (SIN RECORTES) */}
+      {visor && (
+        <div
+          onClick={() => setVisor(null)}
+          className="fixed inset-0 z-50 bg-black/95 flex flex-col justify-between p-4"
+        >
+          <div className="flex justify-between items-center text-white">
+            <div>
+              <h3 className="font-bold text-base">{visor.producto.nombre}</h3>
+              <p className="text-xs text-slate-300">
+                Foto {visor.idx + 1} de {visor.fotos.length} • {formatoPeso(visor.producto.precio)}
+              </p>
             </div>
-            <div className="flex gap-2 overflow-x-auto">
-              {(fotoModal.fotos?.length ? fotoModal.fotos : [fotoModal.foto]).map((f, idx) => (
-                <img
-                  key={idx}
-                  src={f}
-                  alt={fotoModal.nombre}
-                  className="h-64 w-full object-contain rounded-xl bg-slate-50 shrink-0"
-                />
-              ))}
-            </div>
-            <div className="flex justify-between items-center">
-              <span className="text-lg font-bold text-emerald-600">
-                {formatoPeso(fotoModal.precio)}
-              </span>
+            <button
+              onClick={() => setVisor(null)}
+              className="p-2 rounded-full bg-white/20 text-white"
+            >
+              <X size={22} />
+            </button>
+          </div>
+
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative flex-1 flex items-center justify-center my-2"
+          >
+            {visor.fotos.length > 1 && (
               <button
-                onClick={() => {
-                  agregar(fotoModal)
-                  setFotoModal(null)
-                }}
-                className="px-4 py-2 rounded-xl bg-emerald-600 text-white font-bold text-sm"
+                onClick={() =>
+                  setVisor({
+                    ...visor,
+                    idx: (visor.idx - 1 + visor.fotos.length) % visor.fotos.length
+                  })
+                }
+                className="absolute left-1 p-2 rounded-full bg-white/20 text-white"
               >
-                + Agregar al carrito
+                <ChevronLeft size={24} />
               </button>
-            </div>
+            )}
+
+            <img
+              src={visor.fotos[visor.idx]}
+              alt={visor.producto.nombre}
+              className="max-w-full max-h-[75vh] object-contain rounded-xl"
+            />
+
+            {visor.fotos.length > 1 && (
+              <button
+                onClick={() =>
+                  setVisor({
+                    ...visor,
+                    idx: (visor.idx + 1) % visor.fotos.length
+                  })
+                }
+                className="absolute right-1 p-2 rounded-full bg-white/20 text-white"
+              >
+                <ChevronRight size={24} />
+              </button>
+            )}
+          </div>
+
+          <div onClick={(e) => e.stopPropagation()} className="flex justify-center">
+            <button
+              onClick={() => {
+                agregar(visor.producto)
+                setVisor(null)
+              }}
+              className="w-full max-w-sm py-3 rounded-xl bg-emerald-600 text-white font-bold text-sm"
+            >
+              + Agregar al carrito ({formatoPeso(visor.producto.precio)})
+            </button>
           </div>
         </div>
       )}
 
-      {/* Modal Carrito */}
+      {/* MODAL CARRITO */}
       {verCarrito && (
         <div className="fixed inset-0 z-50 bg-black/60 flex items-end sm:items-center justify-center p-4">
           <div className="bg-white rounded-2xl max-w-md w-full p-5 space-y-3 max-h-[85vh] overflow-y-auto">
@@ -291,34 +362,43 @@ export default function CatalogoPublico({ tiendaId }) {
             ) : (
               <>
                 <div className="space-y-2">
-                  {carrito.map((item) => (
-                    <div
-                      key={item.id}
-                      className="flex items-center justify-between text-sm border-b pb-2"
-                    >
-                      <div>
-                        <p className="font-semibold">{item.nombre}</p>
-                        <p className="text-xs text-slate-500">
-                          {formatoPeso(item.precio)} c/u
-                        </p>
+                  {carrito.map((item) => {
+                    const stockMax = Number(item.stock) || 1
+                    const alLimite = item.qty >= stockMax
+                    return (
+                      <div
+                        key={item.id}
+                        className="flex items-center justify-between text-sm border-b pb-2"
+                      >
+                        <div>
+                          <p className="font-semibold">{item.nombre}</p>
+                          <p className="text-xs text-slate-500">
+                            {formatoPeso(item.precio)} c/u • Disp: {stockMax}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <button
+                            onClick={() => cambiarQty(item.id, -1)}
+                            className="p-1 rounded-lg bg-slate-100"
+                          >
+                            <Minus size={14} />
+                          </button>
+                          <span className="font-bold w-5 text-center">{item.qty}</span>
+                          <button
+                            disabled={alLimite}
+                            onClick={() => cambiarQty(item.id, 1)}
+                            className={`p-1 rounded-lg ${
+                              alLimite
+                                ? 'bg-slate-100 text-slate-300 cursor-not-allowed'
+                                : 'bg-slate-100'
+                            }`}
+                          >
+                            <Plus size={14} />
+                          </button>
+                        </div>
                       </div>
-                      <div className="flex items-center gap-2">
-                        <button
-                          onClick={() => cambiarQty(item.id, -1)}
-                          className="p-1 rounded-lg bg-slate-100"
-                        >
-                          <Minus size={14} />
-                        </button>
-                        <span className="font-bold w-5 text-center">{item.qty}</span>
-                        <button
-                          onClick={() => cambiarQty(item.id, 1)}
-                          className="p-1 rounded-lg bg-slate-100"
-                        >
-                          <Plus size={14} />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
+                    )
+                  })}
                 </div>
 
                 <input
