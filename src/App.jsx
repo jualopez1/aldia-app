@@ -14,7 +14,7 @@ import {
   Sun, Moon, LogOut, Store, Phone, Lock, ShieldQuestion,
   ShoppingCart, Package, Users, BarChart3, Plus, Minus,
   Trash2, Search, Share2, Printer, Upload, X, Edit3,
-  KeyRound, User, TrendingDown, AlertTriangle, Send,
+  KeyRound, User, UserPlus, TrendingDown, AlertTriangle, Send,
   Truck, Copy, Check, Image as ImageIcon, Download,
   ChevronLeft, ChevronRight, Eye
 } from 'lucide-react'
@@ -33,6 +33,13 @@ const normalizarTexto = (txt) =>
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/[^a-z0-9]/g, '')
 
+const formatearWhatsappColombia = (tel) => {
+  const limpio = String(tel || '').replace(/\D/g, '')
+  if (!limpio) return ''
+  if (limpio.startsWith('57') && limpio.length >= 12) return limpio
+  return `57${limpio}`
+}
+
 const comprimirLogo = (file) =>
   new Promise((resolve) => {
     const reader = new FileReader()
@@ -46,11 +53,57 @@ const comprimirLogo = (file) =>
         canvas.height = img.height * scale
         const ctx = canvas.getContext('2d')
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
-        resolve(canvas.toDataURL('image/png', 0.8))
+        resolve(canvas.toDataURL('image/png', 0.85))
       }
       img.src = e.target.result
     }
     reader.readAsDataURL(file)
+  })
+
+// Extrae el color dominante del logo ignorando blancos, negros y transparencias
+const extraerColorLogo = (dataUrl) =>
+  new Promise((resolve) => {
+    if (!dataUrl) return resolve('#059669')
+    const img = new Image()
+    img.crossOrigin = 'anonymous'
+    img.onload = () => {
+      const canvas = document.createElement('canvas')
+      const size = 48
+      canvas.width = size
+      canvas.height = size
+      const ctx = canvas.getContext('2d')
+      ctx.drawImage(img, 0, 0, size, size)
+      const data = ctx.getImageData(0, 0, size, size).data
+      const conteo = {}
+      let mejorColor = '#059669'
+      let maxVotos = 0
+
+      for (let i = 0; i < data.length; i += 4) {
+        const r = data[i]
+        const g = data[i + 1]
+        const b = data[i + 2]
+        const a = data[i + 3]
+        if (a < 180) continue
+        const brillo = (r * 299 + g * 587 + b * 114) / 1000
+        if (brillo > 225 || brillo < 28) continue
+        const saturacion = Math.max(r, g, b) - Math.min(r, g, b)
+        if (saturacion < 25) continue
+
+        const qr = Math.round(r / 24) * 24
+        const qg = Math.round(g / 24) * 24
+        const qb = Math.round(b / 24) * 24
+        const clave = `${qr},${qg},${qb}`
+        conteo[clave] = (conteo[clave] || 0) + 1
+        if (conteo[clave] > maxVotos) {
+          maxVotos = conteo[clave]
+          const hex = (n) => Math.min(255, n).toString(16).padStart(2, '0')
+          mejorColor = `#${hex(qr)}${hex(qg)}${hex(qb)}`
+        }
+      }
+      resolve(mejorColor)
+    }
+    img.onerror = () => resolve('#059669')
+    img.src = dataUrl
   })
 
 const CATEGORIAS_INICIALES = ['General', 'Sábanas 1,40', 'Sábanas 1,60', 'Sábanas 2 m', 'Toallas']
@@ -82,6 +135,7 @@ function AlDiaApp() {
   const [modalCuenta, setModalCuenta] = useState(false)
   const [nombreNegocio, setNombreNegocio] = useState('')
   const [whatsappNegocio, setWhatsappNegocio] = useState('')
+  const [colorMarca, setColorMarca] = useState('#059669')
   const [pinActual, setPinActual] = useState('')
   const [nuevoPin, setNuevoPin] = useState('')
   const [mensajeCuenta, setMensajeCuenta] = useState('')
@@ -90,7 +144,7 @@ function AlDiaApp() {
   const [modalCatalogo, setModalCatalogo] = useState(false)
   const [copiadoLink, setCopiadoLink] = useState(false)
 
-  // Visor de fotos completo (sin recortes)
+  // Visor de fotos completo
   const [visorFoto, setVisorFoto] = useState(null)
 
   // Aviso producto agotado
@@ -105,6 +159,7 @@ function AlDiaApp() {
   const [categorias, setCategorias] = useState(CATEGORIAS_INICIALES)
   const [productos, setProductos] = useState([])
   const [proveedores, setProveedores] = useState([])
+  const [clientes, setClientes] = useState([])
   const [ventas, setVentas] = useState([])
   const [cartera, setCartera] = useState([])
   const [prestamos, setPrestamos] = useState([])
@@ -122,6 +177,7 @@ function AlDiaApp() {
   const [abonoInicial, setAbonoInicial] = useState('')
   const [clienteNombre, setClienteNombre] = useState('')
   const [clienteTel, setClienteTel] = useState('')
+  const [mostrarSugerenciasCli, setMostrarSugerenciasCli] = useState(false)
   const [diasPlazo, setDiasPlazo] = useState('15')
   const [reciboActual, setReciboActual] = useState(null)
 
@@ -129,6 +185,11 @@ function AlDiaApp() {
   const [modalRapida, setModalRapida] = useState(false)
   const [rapidaNombre, setRapidaNombre] = useState('')
   const [rapidaPrecio, setRapidaPrecio] = useState('')
+
+  // Modal Crear Cliente
+  const [modalNuevoCliente, setModalNuevoCliente] = useState(false)
+  const [nuevoCliNombre, setNuevoCliNombre] = useState('')
+  const [nuevoCliTel, setNuevoCliTel] = useState('')
 
   // Estado Inventario
   const [busquedaInv, setBusquedaInv] = useState('')
@@ -175,9 +236,11 @@ function AlDiaApp() {
   const paqueteDatos = () => ({
     nombreNegocio,
     whatsappNegocio,
+    colorMarca,
     categorias,
     productos,
     proveedores,
+    clientes,
     ventas,
     cartera,
     prestamos,
@@ -186,7 +249,6 @@ function AlDiaApp() {
     contadorRecibo
   })
 
-  // Sincronización silenciosa al reconectar
   useEffect(() => {
     const alConectar = () => {
       if (user && datosCargadosRef.current) {
@@ -195,7 +257,7 @@ function AlDiaApp() {
     }
     window.addEventListener('online', alConectar)
     return () => window.removeEventListener('online', alConectar)
-  }, [user, nombreNegocio, whatsappNegocio, categorias, productos, proveedores, ventas, cartera, prestamos, gastos, logoNegocio, contadorRecibo])
+  }, [user, nombreNegocio, whatsappNegocio, colorMarca, categorias, productos, proveedores, clientes, ventas, cartera, prestamos, gastos, logoNegocio, contadorRecibo])
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
@@ -221,9 +283,11 @@ function AlDiaApp() {
       if (datos) {
         setNombreNegocio(datos.nombreNegocio ?? metaLimpio)
         setWhatsappNegocio(datos.whatsappNegocio ?? metaCel)
+        if (datos.colorMarca) setColorMarca(datos.colorMarca)
         if (datos.categorias?.length) setCategorias(datos.categorias)
         if (datos.productos) setProductos(datos.productos)
         if (datos.proveedores) setProveedores(datos.proveedores)
+        if (datos.clientes) setClientes(datos.clientes)
         if (datos.ventas) setVentas(datos.ventas)
         if (datos.cartera) setCartera(datos.cartera)
         if (datos.prestamos) setPrestamos(datos.prestamos)
@@ -244,6 +308,7 @@ function AlDiaApp() {
     const temporizador = setTimeout(() => {
       guardarDatosNegocio(user.id, paqueteDatos())
       if (navigator.onLine) {
+        const telDueno = whatsappNegocio.trim() || user?.user_metadata?.celular || ''
         supabase
           .from('catalogo_publico')
           .upsert(
@@ -251,7 +316,8 @@ function AlDiaApp() {
               user_id: user.id,
               nombre_negocio: nombreNegocio.trim() || 'AlDía',
               logo: logoNegocio || '',
-              whatsapp: whatsappNegocio || user?.user_metadata?.celular || '',
+              whatsapp: telDueno,
+              color_marca: colorMarca || '#059669',
               categorias,
               productos: productos.map((p) => ({
                 id: p.id,
@@ -270,11 +336,11 @@ function AlDiaApp() {
       }
     }, 600)
     return () => clearTimeout(temporizador)
-  }, [user, nombreNegocio, whatsappNegocio, categorias, productos, proveedores, ventas, cartera, prestamos, gastos, logoNegocio, contadorRecibo])
+  }, [user, nombreNegocio, whatsappNegocio, colorMarca, categorias, productos, proveedores, clientes, ventas, cartera, prestamos, gastos, logoNegocio, contadorRecibo])
 
   const generarNumeroRecibo = (num) => `RC-${String(num).padStart(3, '0')}`
   const nombreMostrado = nombreNegocio.trim() || 'AlDía'
-  const whatsappActivo = whatsappNegocio || user?.user_metadata?.celular || ''
+  const whatsappActivo = whatsappNegocio.trim() || user?.user_metadata?.celular || ''
   const linkCatalogo = user ? `${window.location.origin}/?tienda=${user.id}` : ''
 
   const abrirVisorFotos = (p) => {
@@ -355,7 +421,7 @@ function AlDiaApp() {
     await supabase.auth.signOut()
   }
 
-  // --- CATEGORÍAS (SIN DUPLICADOS, DENTRO DE PRODUCTO) ---
+  // --- CATEGORÍAS ---
   const agregarCategoria = () => {
     setErrorCat('')
     const limpia = nuevaCat.trim()
@@ -391,6 +457,21 @@ function AlDiaApp() {
 
   const eliminarProveedor = (id) => {
     setProveedores(proveedores.filter((p) => p.id !== id))
+  }
+
+  // --- CREAR CLIENTE ---
+  const crearCliente = (e) => {
+    e.preventDefault()
+    if (!nuevoCliNombre.trim()) return
+    const nuevo = {
+      id: Date.now().toString(),
+      nombre: nuevoCliNombre.trim(),
+      telefono: nuevoCliTel.trim()
+    }
+    setClientes([nuevo, ...clientes])
+    setNuevoCliNombre('')
+    setNuevoCliTel('')
+    setModalNuevoCliente(false)
   }
 
   // --- INVENTARIO ---
@@ -470,17 +551,18 @@ function AlDiaApp() {
     setProductos(productos.filter((p) => p.id !== id))
   }
 
+  // Conecta inmediatamente al WhatsApp del proveedor registrado
   const pedirProveedorWhatsapp = (p) => {
     const prov = proveedores.find((pr) => pr.id === p.proveedorId)
     const texto = `Hola${prov ? ` ${prov.nombre}` : ''}, te escribe *${nombreMostrado}*. Necesito surtir *${p.nombre}* (${p.categoria}). Actualmente me quedan ${p.stock} unidades. ¿Tienes disponibilidad?`
-    const tel = prov?.telefono ? prov.telefono.replace(/\D/g, '') : ''
+    const tel = formatearWhatsappColombia(prov?.telefono)
     const url = tel
-      ? `https://wa.me/57${tel}?text=${encodeURIComponent(texto)}`
+      ? `https://wa.me/${tel}?text=${encodeURIComponent(texto)}`
       : `https://wa.me/?text=${encodeURIComponent(texto)}`
     window.open(url, '_blank')
   }
 
-  // --- VENTAS (CON CONTROL ESTRICTO DE STOCK) ---
+  // --- VENTAS ---
   const agregarAlCarrito = (prod) => {
     const stockReal = Number(prod.stock) || 0
     if (stockReal <= 0) {
@@ -549,13 +631,24 @@ function AlDiaApp() {
   const descNum = Math.min(subtotal, Math.max(0, Number(descuento) || 0))
   const totalVenta = subtotal - descNum
 
+  // Directorio unificado de clientes (creados + cartera + ventas)
   const clientesConocidos = Array.from(
     new Map(
-      [...cartera, ...ventas]
-        .filter((x) => x.cliente && x.cliente !== 'Cliente general')
-        .map((x) => [x.cliente.toLowerCase(), { nombre: x.cliente, telefono: x.telefono || '' }])
+      [
+        ...clientes.map((c) => ({ nombre: c.nombre, telefono: c.telefono || '' })),
+        ...cartera.map((c) => ({ nombre: c.cliente, telefono: c.telefono || '' })),
+        ...ventas.map((v) => ({ nombre: v.cliente, telefono: v.telefono || '' }))
+      ]
+        .filter((x) => x.nombre && x.nombre !== 'Cliente general')
+        .map((x) => [x.nombre.toLowerCase(), x])
     ).values()
   )
+
+  const sugerenciasClientes = clienteNombre.trim()
+    ? clientesConocidos.filter((c) =>
+        normalizarTexto(c.nombre).includes(normalizarTexto(clienteNombre))
+      )
+    : []
 
   const deudaClienteActual = clienteNombre.trim()
     ? cartera
@@ -639,7 +732,7 @@ function AlDiaApp() {
     setMetodoPago('efectivo')
   }
 
-  // --- CARTERA (ORDENADA POR URGENCIA + HISTORIAL + EDITAR/ELIMINAR) ---
+  // --- CARTERA ---
   const registrarAbono = (id) => {
     const val = Number(montoAbono)
     if (!val || val <= 0) return
@@ -717,9 +810,9 @@ function AlDiaApp() {
     const texto = `Hola ${c.cliente}, te saluda *${nombreMostrado}*. Te recordamos tu saldo pendiente de *${formatoPeso(
       saldo
     )}* con fecha límite ${new Date(c.vencimiento).toLocaleDateString('es-CO')}. ¡Muchas gracias!`
-    const tel = c.telefono ? c.telefono.replace(/\D/g, '') : ''
+    const tel = formatearWhatsappColombia(c.telefono)
     const url = tel
-      ? `https://wa.me/57${tel}?text=${encodeURIComponent(texto)}`
+      ? `https://wa.me/${tel}?text=${encodeURIComponent(texto)}`
       : `https://wa.me/?text=${encodeURIComponent(texto)}`
     window.open(url, '_blank')
   }
@@ -754,7 +847,7 @@ function AlDiaApp() {
     )
   }
 
-  // --- PANTALLA LOGIN / REGISTRO ---
+  // --- LOGIN / REGISTRO ---
   if (!user) {
     return (
       <div className="min-h-screen flex items-center justify-center p-4 bg-slate-50 dark:bg-slate-950">
@@ -922,7 +1015,6 @@ function AlDiaApp() {
     return acc
   }, {})
 
-  // Ordenar cartera: primero más vencidos, luego vencen hoy/pronto, luego al día, pagados al final
   const carteraOrdenada = [...cartera].sort((a, b) => {
     const saldoA = a.total - a.abonado
     const saldoB = b.total - b.abonado
@@ -971,13 +1063,15 @@ function AlDiaApp() {
 
   return (
     <div className="min-h-screen pb-28 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
-      {/* HEADER LIMPIO (SIN LETREROS DE NUBE / EN LÍNEA) */}
+      {/* HEADER LIMPIO CON COLOR DEL LOGO */}
       <header className="sticky top-0 z-20 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-4 py-3 flex items-center justify-between">
         <div className="flex items-center gap-2.5">
           {logoNegocio && (
             <img src={logoNegocio} alt="Logo" className="w-9 h-9 rounded-xl object-cover" />
           )}
-          <h1 className="font-bold text-xl text-emerald-600 leading-tight">{nombreMostrado}</h1>
+          <h1 className="font-bold text-xl leading-tight" style={{ color: colorMarca }}>
+            {nombreMostrado}
+          </h1>
         </div>
         <div className="flex items-center gap-2">
           <button
@@ -1050,7 +1144,8 @@ function AlDiaApp() {
 
             <button
               onClick={() => setModalCatalogo(true)}
-              className="w-full py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-sm font-bold inline-flex items-center justify-center gap-2 shadow-sm"
+              style={{ backgroundColor: colorMarca }}
+              className="w-full py-2.5 rounded-xl text-white text-sm font-bold inline-flex items-center justify-center gap-2 shadow-sm"
             >
               <Share2 size={16} /> Catálogo
             </button>
@@ -1064,7 +1159,8 @@ function AlDiaApp() {
                     setTab('inventario')
                     abrirNuevoProducto()
                   }}
-                  className="mt-3 px-4 py-2 rounded-xl bg-emerald-600 text-white font-semibold text-sm"
+                  style={{ backgroundColor: colorMarca }}
+                  className="mt-3 px-4 py-2 rounded-xl text-white font-semibold text-sm"
                 >
                   + Crear producto
                 </button>
@@ -1080,7 +1176,7 @@ function AlDiaApp() {
                       className={`bg-white dark:bg-slate-900 rounded-2xl p-2.5 border flex flex-col justify-between transition ${
                         agotado
                           ? 'border-slate-200 dark:border-slate-800 opacity-70'
-                          : 'border-slate-200 dark:border-slate-800 hover:border-emerald-500'
+                          : 'border-slate-200 dark:border-slate-800'
                       }`}
                     >
                       <div className="relative">
@@ -1118,7 +1214,8 @@ function AlDiaApp() {
                               whatsapp: whatsappActivo
                             })
                           }}
-                          className="absolute top-1.5 right-1.5 p-1.5 rounded-lg bg-white/90 dark:bg-slate-800/90 text-emerald-600 shadow-sm"
+                          className="absolute top-1.5 right-1.5 p-1.5 rounded-lg bg-white/90 dark:bg-slate-800/90 shadow-sm"
+                          style={{ color: colorMarca }}
                           title="Descargar flyer para estado de WhatsApp"
                         >
                           <ImageIcon size={14} />
@@ -1129,7 +1226,9 @@ function AlDiaApp() {
                         <span className="text-[11px] text-slate-500">{p.categoria}</span>
                         <h3 className="font-semibold text-sm leading-tight">{p.nombre}</h3>
                         <div className="flex justify-between items-center mt-1">
-                          <span className="font-bold text-emerald-600">{formatoPeso(p.precio)}</span>
+                          <span className="font-bold" style={{ color: colorMarca }}>
+                            {formatoPeso(p.precio)}
+                          </span>
                           <span
                             className={`text-[11px] ${
                               agotado
@@ -1144,10 +1243,11 @@ function AlDiaApp() {
                         </div>
                         <button
                           type="button"
+                          style={!agotado ? { backgroundColor: colorMarca } : undefined}
                           className={`mt-2 w-full py-1.5 rounded-xl text-xs font-bold ${
                             agotado
                               ? 'bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
-                              : 'bg-slate-900 dark:bg-emerald-600 text-white'
+                              : 'text-white'
                           }`}
                         >
                           {agotado ? 'Sin existencias' : 'Agregar'}
@@ -1161,7 +1261,10 @@ function AlDiaApp() {
 
             {/* CARRITO */}
             {carrito.length > 0 && (
-              <div className="bg-white dark:bg-slate-900 rounded-2xl p-4 border-2 border-emerald-500 space-y-3">
+              <div
+                className="bg-white dark:bg-slate-900 rounded-2xl p-4 border-2 space-y-3"
+                style={{ borderColor: colorMarca }}
+              >
                 <h2 className="font-bold text-base">Venta actual</h2>
                 {carrito.map((item) => {
                   const prodReal = productos.find((p) => p.id === item.id)
@@ -1214,27 +1317,39 @@ function AlDiaApp() {
                     />
                   </div>
 
+                  {/* BUSCADOR INTELIGENTE DE CLIENTES */}
                   <div className="grid grid-cols-2 gap-2 pt-1">
-                    <div>
+                    <div className="relative">
                       <input
-                        list="lista-clientes-aldia"
                         value={clienteNombre}
+                        onFocus={() => setMostrarSugerenciasCli(true)}
+                        onBlur={() => setTimeout(() => setMostrarSugerenciasCli(false), 180)}
                         onChange={(e) => {
-                          const val = e.target.value
-                          setClienteNombre(val)
-                          const encontrado = clientesConocidos.find(
-                            (c) => c.nombre.toLowerCase() === val.toLowerCase()
-                          )
-                          if (encontrado?.telefono) setClienteTel(encontrado.telefono)
+                          setClienteNombre(e.target.value)
+                          setMostrarSugerenciasCli(true)
                         }}
-                        placeholder={metodoPago === 'fiado' ? 'Nombre cliente *' : 'Nombre cliente (opcional)'}
+                        placeholder={metodoPago === 'fiado' ? 'Buscar cliente *' : 'Buscar cliente'}
                         className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent text-sm"
                       />
-                      <datalist id="lista-clientes-aldia">
-                        {clientesConocidos.map((c) => (
-                          <option key={c.nombre} value={c.nombre} />
-                        ))}
-                      </datalist>
+                      {mostrarSugerenciasCli && sugerenciasClientes.length > 0 && (
+                        <div className="absolute left-0 right-0 top-full mt-1 z-40 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl shadow-lg max-h-40 overflow-y-auto">
+                          {sugerenciasClientes.map((c) => (
+                            <button
+                              key={c.nombre}
+                              type="button"
+                              onMouseDown={() => {
+                                setClienteNombre(c.nombre)
+                                if (c.telefono) setClienteTel(c.telefono)
+                                setMostrarSugerenciasCli(false)
+                              }}
+                              className="w-full text-left px-3 py-2 text-xs hover:bg-slate-100 dark:hover:bg-slate-700 flex justify-between items-center border-b last:border-b-0 border-slate-100 dark:border-slate-700"
+                            >
+                              <span className="font-semibold">{c.nombre}</span>
+                              {c.telefono && <span className="text-slate-400">{c.telefono}</span>}
+                            </button>
+                          ))}
+                        </div>
+                      )}
                     </div>
                     <input
                       value={clienteTel}
@@ -1257,9 +1372,10 @@ function AlDiaApp() {
                         key={m}
                         type="button"
                         onClick={() => setMetodoPago(m)}
+                        style={metodoPago === m ? { backgroundColor: colorMarca } : undefined}
                         className={`py-2 rounded-xl text-sm font-semibold capitalize ${
                           metodoPago === m
-                            ? 'bg-emerald-600 text-white'
+                            ? 'text-white'
                             : 'bg-slate-100 dark:bg-slate-800'
                         }`}
                       >
@@ -1295,12 +1411,13 @@ function AlDiaApp() {
 
                   <div className="flex justify-between items-center pt-2 text-lg font-bold">
                     <span>Total venta:</span>
-                    <span className="text-emerald-600">{formatoPeso(totalVenta)}</span>
+                    <span style={{ color: colorMarca }}>{formatoPeso(totalVenta)}</span>
                   </div>
 
                   <button
                     onClick={registrarVenta}
-                    className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-base"
+                    style={{ backgroundColor: colorMarca }}
+                    className="w-full py-3 rounded-xl text-white font-bold text-base"
                   >
                     Finalizar venta y generar Recibo
                   </button>
@@ -1308,10 +1425,11 @@ function AlDiaApp() {
               </div>
             )}
 
-            {/* BOTÓN FLOTANTE + VENTA RÁPIDA (ARRIBA DE RESUMEN) */}
+            {/* BOTÓN FLOTANTE + VENTA RÁPIDA */}
             <button
               onClick={() => setModalRapida(true)}
-              className="fixed bottom-20 right-4 z-30 px-4 py-3 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm shadow-lg inline-flex items-center gap-1.5"
+              style={{ backgroundColor: colorMarca }}
+              className="fixed bottom-20 right-4 z-30 px-4 py-3 rounded-full text-white font-bold text-sm shadow-lg inline-flex items-center gap-1.5"
             >
               <Plus size={18} /> Venta rápida
             </button>
@@ -1359,13 +1477,15 @@ function AlDiaApp() {
             <div className="grid grid-cols-2 gap-2">
               <button
                 onClick={abrirNuevoProducto}
-                className="py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold inline-flex items-center justify-center gap-1.5"
+                style={{ backgroundColor: colorMarca }}
+                className="py-2.5 rounded-xl text-white text-sm font-bold inline-flex items-center justify-center gap-1.5"
               >
                 <Plus size={16} /> Producto
               </button>
               <button
                 onClick={() => setModalProveedores(true)}
-                className="py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-emerald-600 text-emerald-700 dark:text-emerald-400 text-sm font-bold inline-flex items-center justify-center gap-1.5"
+                style={{ borderColor: colorMarca, color: colorMarca }}
+                className="py-2.5 rounded-xl bg-white dark:bg-slate-900 border text-sm font-bold inline-flex items-center justify-center gap-1.5"
               >
                 <Truck size={16} /> Proveedores
               </button>
@@ -1441,11 +1561,11 @@ function AlDiaApp() {
                         >
                           <ImageIcon size={16} />
                         </button>
-                        {(agotado || stockBajo) && (
+                        {(agotado || stockBajo || p.proveedorId) && (
                           <button
                             onClick={() => pedirProveedorWhatsapp(p)}
                             className="p-2 rounded-xl bg-amber-50 dark:bg-amber-950/40 text-amber-600"
-                            title="Pedir al proveedor"
+                            title="Pedir al proveedor por WhatsApp"
                           >
                             <Send size={16} />
                           </button>
@@ -1473,22 +1593,24 @@ function AlDiaApp() {
           </div>
         )}
 
-        {/* ================= PESTAÑA CLIENTES (CARTERA + PRÉSTAMOS) ================= */}
+        {/* ================= PESTAÑA CLIENTES (CARTERA + PRÉSTAMOS + CREAR CLIENTE) ================= */}
         {tab === 'clientes' && (
           <div className="space-y-3.5">
             <div className="grid grid-cols-2 gap-1.5 bg-white dark:bg-slate-900 p-1 rounded-2xl border border-slate-200 dark:border-slate-800">
               <button
                 onClick={() => setSubTabClientes('cartera')}
+                style={subTabClientes === 'cartera' ? { backgroundColor: colorMarca } : undefined}
                 className={`py-2 rounded-xl text-sm font-bold transition ${
-                  subTabClientes === 'cartera' ? 'bg-emerald-600 text-white' : 'text-slate-500'
+                  subTabClientes === 'cartera' ? 'text-white' : 'text-slate-500'
                 }`}
               >
                 Cartera
               </button>
               <button
                 onClick={() => setSubTabClientes('prestamos')}
+                style={subTabClientes === 'prestamos' ? { backgroundColor: colorMarca } : undefined}
                 className={`py-2 rounded-xl text-sm font-bold transition ${
-                  subTabClientes === 'prestamos' ? 'bg-emerald-600 text-white' : 'text-slate-500'
+                  subTabClientes === 'prestamos' ? 'text-white' : 'text-slate-500'
                 }`}
               >
                 Préstamos
@@ -1497,7 +1619,7 @@ function AlDiaApp() {
 
             {subTabClientes === 'cartera' ? (
               <>
-                <div className="bg-emerald-600 text-white rounded-2xl p-4 text-center">
+                <div className="text-white rounded-2xl p-4 text-center" style={{ backgroundColor: colorMarca }}>
                   <p className="text-xs opacity-90">Total por cobrar</p>
                   <p className="text-3xl font-bold">{formatoPeso(totalPorCobrar)}</p>
                 </div>
@@ -1543,7 +1665,7 @@ function AlDiaApp() {
                             <p className={`font-bold text-lg ${saldo === 0 ? 'text-emerald-600' : 'text-slate-900 dark:text-white'}`}>
                               {saldo === 0 ? '$0' : formatoPeso(saldo)}
                             </p>
-                            <span className="text-[11px] text-emerald-600 inline-flex items-center gap-0.5 font-medium">
+                            <span className="text-[11px] inline-flex items-center gap-0.5 font-medium" style={{ color: colorMarca }}>
                               <Eye size={12} /> Ver historial
                             </span>
                           </div>
@@ -1562,7 +1684,8 @@ function AlDiaApp() {
                                 />
                                 <button
                                   onClick={() => registrarAbono(c.id)}
-                                  className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-sm font-semibold"
+                                  style={{ backgroundColor: colorMarca }}
+                                  className="px-3 py-1.5 rounded-xl text-white text-sm font-semibold"
                                 >
                                   Abonar
                                 </button>
@@ -1577,7 +1700,8 @@ function AlDiaApp() {
                               <>
                                 <button
                                   onClick={() => setAbonoId(c.id)}
-                                  className="flex-1 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold"
+                                  style={{ backgroundColor: colorMarca }}
+                                  className="flex-1 py-2 rounded-xl text-white text-xs font-bold"
                                 >
                                   Registrar abono
                                 </button>
@@ -1603,17 +1727,27 @@ function AlDiaApp() {
                 nombreNegocio={nombreMostrado}
               />
             )}
+
+            {/* BOTÓN FLOTANTE + CREAR CLIENTE */}
+            <button
+              onClick={() => setModalNuevoCliente(true)}
+              style={{ backgroundColor: colorMarca }}
+              className="fixed bottom-20 right-4 z-30 px-4 py-3 rounded-full text-white font-bold text-sm shadow-lg inline-flex items-center gap-1.5"
+            >
+              <UserPlus size={18} /> Crear cliente
+            </button>
           </div>
         )}
 
-        {/* ================= PESTAÑA RESUMEN (BALANCE | GASTOS) ================= */}
+        {/* ================= PESTAÑA RESUMEN ================= */}
         {tab === 'resumen' && (
           <div className="space-y-3.5">
             <div className="grid grid-cols-2 gap-1.5 bg-white dark:bg-slate-900 p-1 rounded-2xl border border-slate-200 dark:border-slate-800">
               <button
                 onClick={() => setSubTabResumen('balance')}
+                style={subTabResumen === 'balance' ? { backgroundColor: colorMarca } : undefined}
                 className={`py-2 rounded-xl text-sm font-bold transition ${
-                  subTabResumen === 'balance' ? 'bg-emerald-600 text-white' : 'text-slate-500'
+                  subTabResumen === 'balance' ? 'text-white' : 'text-slate-500'
                 }`}
               >
                 Balance
@@ -1634,16 +1768,18 @@ function AlDiaApp() {
                   <div className="flex bg-white dark:bg-slate-900 p-1 rounded-xl border border-slate-200 dark:border-slate-800">
                     <button
                       onClick={() => setPeriodoResumen('diario')}
+                      style={periodoResumen === 'diario' ? { backgroundColor: colorMarca } : undefined}
                       className={`px-3 py-1.5 rounded-lg text-xs font-bold ${
-                        periodoResumen === 'diario' ? 'bg-emerald-600 text-white' : 'text-slate-500'
+                        periodoResumen === 'diario' ? 'text-white' : 'text-slate-500'
                       }`}
                     >
                       Hoy
                     </button>
                     <button
                       onClick={() => setPeriodoResumen('mensual')}
+                      style={periodoResumen === 'mensual' ? { backgroundColor: colorMarca } : undefined}
                       className={`px-3 py-1.5 rounded-lg text-xs font-bold ${
-                        periodoResumen === 'mensual' ? 'bg-emerald-600 text-white' : 'text-slate-500'
+                        periodoResumen === 'mensual' ? 'text-white' : 'text-slate-500'
                       }`}
                     >
                       Este Mes
@@ -1673,7 +1809,9 @@ function AlDiaApp() {
                 <div className="grid grid-cols-2 gap-3">
                   <div className="bg-white dark:bg-slate-900 rounded-2xl p-4 border border-slate-200 dark:border-slate-800">
                     <p className="text-xs text-slate-500">Vendido</p>
-                    <p className="text-2xl font-bold text-emerald-600">{formatoPeso(totalVentasPeriodo)}</p>
+                    <p className="text-2xl font-bold" style={{ color: colorMarca }}>
+                      {formatoPeso(totalVentasPeriodo)}
+                    </p>
                     <p className="text-xs text-slate-500">{ventasPeriodo.length} ventas</p>
                   </div>
                   <div className="bg-white dark:bg-slate-900 rounded-2xl p-4 border border-slate-200 dark:border-slate-800">
@@ -1709,7 +1847,8 @@ function AlDiaApp() {
                       porCategoria
                     })
                   }
-                  className="w-full py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-sky-600 text-sky-700 dark:text-sky-400 font-bold text-sm inline-flex items-center justify-center gap-2"
+                  style={{ borderColor: colorMarca, color: colorMarca }}
+                  className="w-full py-2.5 rounded-xl bg-white dark:bg-slate-900 border font-bold text-sm inline-flex items-center justify-center gap-2"
                 >
                   <Download size={16} /> Descargar reporte ({vistaResumen})
                 </button>
@@ -1775,7 +1914,9 @@ function AlDiaApp() {
                           </p>
                         </div>
                         <div className="flex items-center gap-2">
-                          <span className="font-bold text-emerald-600">{formatoPeso(v.total)}</span>
+                          <span className="font-bold" style={{ color: colorMarca }}>
+                            {formatoPeso(v.total)}
+                          </span>
                           <button
                             onClick={() => setReciboActual(v)}
                             className="p-2 rounded-xl bg-slate-100 dark:bg-slate-800"
@@ -1855,6 +1996,45 @@ function AlDiaApp() {
         )}
       </main>
 
+      {/* MODAL CREAR CLIENTE */}
+      {modalNuevoCliente && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <form
+            onSubmit={crearCliente}
+            className="w-full max-w-sm bg-white dark:bg-slate-900 rounded-2xl p-5 space-y-3 border border-slate-200 dark:border-slate-800"
+          >
+            <div className="flex justify-between items-center">
+              <h3 className="font-bold text-base flex items-center gap-2">
+                <UserPlus size={18} style={{ color: colorMarca }} /> Crear cliente
+              </h3>
+              <button type="button" onClick={() => setModalNuevoCliente(false)} className="text-slate-400">
+                <X size={18} />
+              </button>
+            </div>
+            <input
+              required
+              value={nuevoCliNombre}
+              onChange={(e) => setNuevoCliNombre(e.target.value)}
+              placeholder="Nombre completo del cliente"
+              className="w-full px-3 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent text-sm"
+            />
+            <input
+              type="tel"
+              value={nuevoCliTel}
+              onChange={(e) => setNuevoCliTel(e.target.value)}
+              placeholder="WhatsApp (ej. 3164847433)"
+              className="w-full px-3 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent text-sm"
+            />
+            <button
+              style={{ backgroundColor: colorMarca }}
+              className="w-full py-2.5 rounded-xl text-white font-bold text-sm"
+            >
+              Guardar cliente
+            </button>
+          </form>
+        </div>
+      )}
+
       {/* MODAL AVISO PRODUCTO AGOTADO */}
       {prodAgotadoAviso && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
@@ -1883,7 +2063,8 @@ function AlDiaApp() {
                   setProdAgotadoAviso(null)
                   setModalRapida(true)
                 }}
-                className="py-2.5 rounded-xl bg-emerald-600 text-white font-bold text-xs"
+                style={{ backgroundColor: colorMarca }}
+                className="py-2.5 rounded-xl text-white font-bold text-xs"
               >
                 Ir a Venta rápida
               </button>
@@ -1898,7 +2079,7 @@ function AlDiaApp() {
         </div>
       )}
 
-      {/* VISOR DE FOTOS A PANTALLA COMPLETA (SIN RECORTES) */}
+      {/* VISOR DE FOTOS A PANTALLA COMPLETA */}
       {visorFoto && (
         <div
           onClick={() => setVisorFoto(null)}
@@ -1968,7 +2149,8 @@ function AlDiaApp() {
                   whatsapp: whatsappActivo
                 })
               }
-              className="w-full max-w-sm py-3 rounded-xl bg-emerald-600 text-white font-bold text-sm inline-flex items-center justify-center gap-2"
+              style={{ backgroundColor: colorMarca }}
+              className="w-full max-w-sm py-3 rounded-xl text-white font-bold text-sm inline-flex items-center justify-center gap-2"
             >
               <ImageIcon size={16} /> Descargar flyer para estado
             </button>
@@ -1976,7 +2158,7 @@ function AlDiaApp() {
         </div>
       )}
 
-      {/* MODAL CATÁLOGO (ENLACE + FLYER DE LA TIENDA) */}
+      {/* MODAL CATÁLOGO */}
       {modalCatalogo && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
           <div className="w-full max-w-md bg-white dark:bg-slate-900 rounded-2xl p-5 space-y-3 border border-slate-200 dark:border-slate-800">
@@ -1987,7 +2169,7 @@ function AlDiaApp() {
               </button>
             </div>
             <p className="text-xs text-slate-500">
-              Envía este enlace a tus clientes para que vean fotos completas, armen su carrito y te pidan por WhatsApp.
+              Envía este enlace a tus clientes para que vean fotos completas, armen su carrito y te pidan directo a tu WhatsApp.
             </p>
             <div className="flex gap-2">
               <input
@@ -2005,7 +2187,8 @@ function AlDiaApp() {
             </div>
             <button
               onClick={enviarLinkCatalogoWhatsapp}
-              className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm inline-flex items-center justify-center gap-2"
+              style={{ backgroundColor: colorMarca }}
+              className="w-full py-2.5 rounded-xl text-white font-bold text-sm inline-flex items-center justify-center gap-2"
             >
               <Share2 size={16} /> Enviar enlace por WhatsApp
             </button>
@@ -2026,7 +2209,7 @@ function AlDiaApp() {
         </div>
       )}
 
-      {/* MODAL FICHA DEL CLIENTE (HISTORIAL + EDITAR + ELIMINAR) */}
+      {/* MODAL FICHA DEL CLIENTE */}
       {clienteDetalle && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 overflow-y-auto">
           <div className="w-full max-w-md bg-white dark:bg-slate-900 rounded-2xl p-5 space-y-3 border border-slate-200 dark:border-slate-800 my-auto">
@@ -2062,7 +2245,10 @@ function AlDiaApp() {
                   />
                 </div>
                 <div className="flex gap-2">
-                  <button className="flex-1 py-2 rounded-xl bg-emerald-600 text-white font-bold text-sm">
+                  <button
+                    style={{ backgroundColor: colorMarca }}
+                    className="flex-1 py-2 rounded-xl text-white font-bold text-sm"
+                  >
                     Guardar
                   </button>
                   <button
@@ -2119,7 +2305,7 @@ function AlDiaApp() {
         </div>
       )}
 
-      {/* MODAL CUENTA */}
+      {/* MODAL CUENTA (CON EXTRACCIÓN AUTOMÁTICA DE COLOR DEL LOGO) */}
       {modalCuenta && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 overflow-y-auto">
           <form
@@ -2128,7 +2314,7 @@ function AlDiaApp() {
           >
             <div className="flex justify-between items-center">
               <h3 className="font-bold text-base flex items-center gap-2">
-                <User size={18} className="text-emerald-600" /> Mi cuenta y negocio
+                <User size={18} style={{ color: colorMarca }} /> Mi cuenta y negocio
               </h3>
               <button type="button" onClick={() => setModalCuenta(false)} className="text-slate-400">
                 <X size={18} />
@@ -2161,7 +2347,9 @@ function AlDiaApp() {
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-500 mb-1">Logo del negocio</label>
+              <label className="block text-xs font-medium text-slate-500 mb-1">
+                Logo del negocio (adapta el color automáticamente)
+              </label>
               <div className="flex items-center gap-3">
                 {logoNegocio && (
                   <img src={logoNegocio} alt="Logo" className="w-12 h-12 rounded-xl object-cover border" />
@@ -2175,14 +2363,22 @@ function AlDiaApp() {
                     className="hidden"
                     onChange={async (e) => {
                       const file = e.target.files?.[0]
-                      if (file) setLogoNegocio(await comprimirLogo(file))
+                      if (file) {
+                        const logoData = await comprimirLogo(file)
+                        setLogoNegocio(logoData)
+                        const colorExtraido = await extraerColorLogo(logoData)
+                        setColorMarca(colorExtraido)
+                      }
                     }}
                   />
                 </label>
                 {logoNegocio && (
                   <button
                     type="button"
-                    onClick={() => setLogoNegocio('')}
+                    onClick={() => {
+                      setLogoNegocio('')
+                      setColorMarca('#059669')
+                    }}
                     className="text-xs text-red-500 font-medium"
                   >
                     Quitar
@@ -2193,7 +2389,7 @@ function AlDiaApp() {
 
             <div className="border-t border-slate-200 dark:border-slate-800 pt-3 space-y-2">
               <p className="text-xs font-semibold flex items-center gap-1">
-                <KeyRound size={14} className="text-emerald-600" /> Cambiar PIN de acceso (opcional)
+                <KeyRound size={14} style={{ color: colorMarca }} /> Cambiar PIN de acceso (opcional)
               </p>
               <input
                 type="password"
@@ -2221,7 +2417,10 @@ function AlDiaApp() {
               </p>
             )}
 
-            <button className="w-full py-2.5 rounded-xl bg-emerald-600 text-white font-bold text-sm">
+            <button
+              style={{ backgroundColor: colorMarca }}
+              className="w-full py-2.5 rounded-xl text-white font-bold text-sm"
+            >
               Guardar cambios
             </button>
           </form>
@@ -2234,7 +2433,7 @@ function AlDiaApp() {
           <div className="w-full max-w-md bg-white dark:bg-slate-900 rounded-2xl p-5 space-y-3 border border-slate-200 dark:border-slate-800">
             <div className="flex justify-between items-center">
               <h3 className="font-bold text-base flex items-center gap-2">
-                <Truck size={18} className="text-emerald-600" /> Mis Proveedores
+                <Truck size={18} style={{ color: colorMarca }} /> Mis Proveedores
               </h3>
               <button onClick={() => setModalProveedores(false)} className="text-slate-400">
                 <X size={18} />
@@ -2256,7 +2455,10 @@ function AlDiaApp() {
                   placeholder="WhatsApp del proveedor"
                   className="flex-1 px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent text-sm"
                 />
-                <button className="px-4 py-2 rounded-xl bg-emerald-600 text-white font-semibold text-sm">
+                <button
+                  style={{ backgroundColor: colorMarca }}
+                  className="px-4 py-2 rounded-xl text-white font-semibold text-sm"
+                >
                   Agregar
                 </button>
               </div>
@@ -2285,7 +2487,7 @@ function AlDiaApp() {
         </div>
       )}
 
-      {/* MODAL AGREGAR / EDITAR PRODUCTO (CON CATEGORÍAS ADENTRO) */}
+      {/* MODAL AGREGAR / EDITAR PRODUCTO */}
       {modalProducto && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 overflow-y-auto">
           <form
@@ -2346,7 +2548,8 @@ function AlDiaApp() {
                   <button
                     type="button"
                     onClick={agregarCategoria}
-                    className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-bold text-xs"
+                    style={{ backgroundColor: colorMarca }}
+                    className="px-3 py-1.5 rounded-lg text-white font-bold text-xs"
                   >
                     Crear
                   </button>
@@ -2409,7 +2612,10 @@ function AlDiaApp() {
 
             <GestorFotos fotos={prodFotos} onChange={setProdFotos} />
 
-            <button className="w-full py-2.5 rounded-xl bg-emerald-600 text-white font-bold text-sm">
+            <button
+              style={{ backgroundColor: colorMarca }}
+              className="w-full py-2.5 rounded-xl text-white font-bold text-sm"
+            >
               {editId ? 'Guardar cambios' : 'Guardar producto'}
             </button>
           </form>
@@ -2444,7 +2650,10 @@ function AlDiaApp() {
               placeholder="Valor ($)"
               className="w-full px-3 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent text-sm"
             />
-            <button className="w-full py-2.5 rounded-xl bg-emerald-600 text-white font-bold text-sm">
+            <button
+              style={{ backgroundColor: colorMarca }}
+              className="w-full py-2.5 rounded-xl text-white font-bold text-sm"
+            >
               Agregar al carrito
             </button>
           </form>
@@ -2473,8 +2682,9 @@ function AlDiaApp() {
             <button
               key={item.id}
               onClick={() => setTab(item.id)}
+              style={active ? { color: colorMarca } : undefined}
               className={`outline-none focus:outline-none flex flex-col items-center gap-1 text-[11px] font-semibold ${
-                active ? 'text-emerald-600' : 'text-slate-500'
+                active ? '' : 'text-slate-500'
               }`}
             >
               <Icon size={19} />
