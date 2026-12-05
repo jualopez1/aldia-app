@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import {
   ShoppingCart, Plus, Minus, Search, X, Package,
-  Send, ChevronLeft, ChevronRight
+  Send, ChevronLeft, ChevronRight, Sun, Moon
 } from 'lucide-react'
 
 const formatoPeso = (valor) =>
@@ -12,7 +12,15 @@ const formatoPeso = (valor) =>
     maximumFractionDigits: 0
   }).format(Number(valor) || 0)
 
+const formatearWhatsappColombia = (tel) => {
+  const limpio = String(tel || '').replace(/\D/g, '')
+  if (!limpio) return ''
+  if (limpio.startsWith('57') && limpio.length >= 12) return limpio
+  return `57${limpio}`
+}
+
 export default function CatalogoPublico({ tiendaId }) {
+  const [dark, setDark] = useState(() => localStorage.getItem('aldia_catalogo_dark') === 'true')
   const [tienda, setTienda] = useState(null)
   const [cargando, setCargando] = useState(true)
   const [busqueda, setBusqueda] = useState('')
@@ -20,8 +28,13 @@ export default function CatalogoPublico({ tiendaId }) {
   const [orden, setOrden] = useState('recientes')
   const [carrito, setCarrito] = useState([])
   const [verCarrito, setVerCarrito] = useState(false)
-  const [visor, setVisor] = useState(null) // { producto, idx }
+  const [visor, setVisor] = useState(null)
   const [nombreCliente, setNombreCliente] = useState('')
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', dark)
+    localStorage.setItem('aldia_catalogo_dark', String(dark))
+  }, [dark])
 
   useEffect(() => {
     supabase
@@ -37,7 +50,7 @@ export default function CatalogoPublico({ tiendaId }) {
 
   if (cargando) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50 text-slate-600">
+      <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-300">
         Cargando catálogo...
       </div>
     )
@@ -45,10 +58,12 @@ export default function CatalogoPublico({ tiendaId }) {
 
   if (!tienda) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50 p-6 text-center">
-        <div className="bg-white p-6 rounded-2xl border max-w-sm">
+      <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-950 p-6 text-center">
+        <div className="bg-white dark:bg-slate-900 p-6 rounded-2xl border border-slate-200 dark:border-slate-800 max-w-sm">
           <Package size={40} className="mx-auto text-slate-400 mb-2" />
-          <h1 className="font-bold text-lg text-slate-800">Catálogo no disponible</h1>
+          <h1 className="font-bold text-lg text-slate-800 dark:text-slate-100">
+            Catálogo no disponible
+          </h1>
           <p className="text-sm text-slate-500 mt-1">
             Verifica el enlace con el vendedor.
           </p>
@@ -57,6 +72,7 @@ export default function CatalogoPublico({ tiendaId }) {
     )
   }
 
+  const colorMarca = tienda.color_marca || '#059669'
   const productosDisponibles = (tienda.productos || []).filter((p) => Number(p.stock) > 0)
   const categorias = ['Todas', ...(tienda.categorias || [])]
 
@@ -121,39 +137,54 @@ export default function CatalogoPublico({ tiendaId }) {
     const texto = `${saludo}\n\n${lineas.join('\n')}\n\n*Total estimado: ${formatoPeso(
       totalPrecio
     )}*`
-    const tel = String(tienda.whatsapp || '').replace(/\D/g, '')
+    const tel = formatearWhatsappColombia(tienda.whatsapp)
     const url = tel
-      ? `https://wa.me/57${tel}?text=${encodeURIComponent(texto)}`
+      ? `https://wa.me/${tel}?text=${encodeURIComponent(texto)}`
       : `https://wa.me/?text=${encodeURIComponent(texto)}`
     window.open(url, '_blank')
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 pb-24">
-      <header className="sticky top-0 z-20 bg-white border-b border-slate-200 px-4 py-3 flex items-center justify-between">
-        <div className="flex items-center gap-3">
+    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 pb-24">
+      <header className="sticky top-0 z-20 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-4 py-3 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2.5 min-w-0">
           {tienda.logo && (
-            <img src={tienda.logo} alt="Logo" className="w-10 h-10 rounded-xl object-cover" />
+            <img src={tienda.logo} alt="Logo" className="w-10 h-10 rounded-xl object-cover shrink-0" />
           )}
-          <div>
-            <h1 className="font-bold text-lg text-emerald-600 leading-tight">
+          <div className="min-w-0">
+            <h1
+              className="font-bold text-lg leading-tight truncate"
+              style={{ color: colorMarca }}
+            >
               {tienda.nombre_negocio || 'Catálogo'}
             </h1>
             <p className="text-xs text-slate-500">Catálogo en línea</p>
           </div>
         </div>
-        <button
-          onClick={() => setVerCarrito(true)}
-          className="relative px-3.5 py-2 rounded-xl bg-emerald-600 text-white font-semibold text-sm inline-flex items-center gap-2"
-        >
-          <ShoppingCart size={18} />
-          <span>{formatoPeso(totalPrecio)}</span>
-          {totalItems > 0 && (
-            <span className="absolute -top-2 -right-2 bg-red-600 text-white text-xs font-bold w-5 h-5 rounded-full flex items-center justify-center">
-              {totalItems}
-            </span>
-          )}
-        </button>
+
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            onClick={() => setDark(!dark)}
+            className="p-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200"
+            title="Cambiar tema"
+          >
+            {dark ? <Sun size={18} /> : <Moon size={18} />}
+          </button>
+
+          <button
+            onClick={() => setVerCarrito(true)}
+            style={{ backgroundColor: colorMarca }}
+            className="relative px-3.5 py-2 rounded-xl text-white font-semibold text-sm inline-flex items-center gap-2 shadow-sm"
+          >
+            <ShoppingCart size={18} />
+            <span>{formatoPeso(totalPrecio)}</span>
+            {totalItems > 0 && (
+              <span className="absolute -top-2 -right-2 bg-red-600 text-white text-xs font-bold w-5 h-5 rounded-full flex items-center justify-center">
+                {totalItems}
+              </span>
+            )}
+          </button>
+        </div>
       </header>
 
       <main className="max-w-3xl mx-auto p-4 space-y-3">
@@ -163,7 +194,7 @@ export default function CatalogoPublico({ tiendaId }) {
             value={busqueda}
             onChange={(e) => setBusqueda(e.target.value)}
             placeholder="Buscar producto..."
-            className="w-full pl-10 pr-3 py-2.5 rounded-xl border border-slate-300 bg-white text-sm"
+            className="w-full pl-10 pr-3 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
           />
         </div>
 
@@ -171,7 +202,7 @@ export default function CatalogoPublico({ tiendaId }) {
           <select
             value={catFiltro}
             onChange={(e) => setCatFiltro(e.target.value)}
-            className="px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-medium"
+            className="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium"
           >
             {categorias.map((cat) => (
               <option key={cat} value={cat}>
@@ -183,7 +214,7 @@ export default function CatalogoPublico({ tiendaId }) {
           <select
             value={orden}
             onChange={(e) => setOrden(e.target.value)}
-            className="px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-medium"
+            className="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium"
           >
             <option value="recientes">Ordenar: Recientes</option>
             <option value="menor">Menor precio</option>
@@ -192,7 +223,7 @@ export default function CatalogoPublico({ tiendaId }) {
         </div>
 
         {productosFiltrados.length === 0 ? (
-          <div className="text-center py-12 bg-white rounded-2xl border text-slate-500 text-sm">
+          <div className="text-center py-12 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 text-slate-500 text-sm">
             No hay productos disponibles en esta categoría.
           </div>
         ) : (
@@ -205,45 +236,49 @@ export default function CatalogoPublico({ tiendaId }) {
               return (
                 <div
                   key={p.id}
-                  className="bg-white rounded-2xl p-3 border border-slate-200 flex flex-col justify-between"
+                  className="bg-white dark:bg-slate-900 rounded-2xl p-3 border border-slate-200 dark:border-slate-800 flex flex-col justify-between"
                 >
                   <div onClick={() => abrirVisor(p)} className="cursor-pointer">
                     {foto ? (
                       <img
                         src={foto}
                         alt={p.nombre}
-                        className="w-full h-32 object-contain rounded-xl mb-2 bg-slate-50"
+                        className="w-full h-32 object-contain rounded-xl mb-2 bg-slate-50 dark:bg-slate-800"
                       />
                     ) : (
-                      <div className="w-full h-28 rounded-xl bg-slate-100 mb-2 flex items-center justify-center text-slate-400">
+                      <div className="w-full h-28 rounded-xl bg-slate-100 dark:bg-slate-800 mb-2 flex items-center justify-center text-slate-400">
                         <Package size={28} />
                       </div>
                     )}
                     <span className="text-[11px] text-slate-500">{p.categoria}</span>
                     <h3 className="font-semibold text-sm leading-tight">{p.nombre}</h3>
                     <div className="flex justify-between items-center mt-1">
-                      <p className="font-bold text-emerald-600">{formatoPeso(p.precio)}</p>
+                      <p className="font-bold" style={{ color: colorMarca }}>
+                        {formatoPeso(p.precio)}
+                      </p>
                       <span className="text-[11px] text-slate-500">Disp: {stockMax}</span>
                     </div>
                   </div>
 
                   {enCarrito ? (
                     <div className="mt-2 space-y-1">
-                      <div className="flex items-center justify-between bg-emerald-50 rounded-xl p-1">
+                      <div className="flex items-center justify-between bg-slate-100 dark:bg-slate-800 rounded-xl p-1">
                         <button
                           onClick={() => cambiarQty(p.id, -1)}
-                          className="p-1.5 rounded-lg bg-white text-emerald-700"
+                          className="p-1.5 rounded-lg bg-white dark:bg-slate-700"
                         >
                           <Minus size={14} />
                         </button>
-                        <span className="font-bold text-sm text-emerald-700">{enCarrito.qty}</span>
+                        <span className="font-bold text-sm" style={{ color: colorMarca }}>
+                          {enCarrito.qty}
+                        </span>
                         <button
                           disabled={alLimite}
                           onClick={() => cambiarQty(p.id, 1)}
                           className={`p-1.5 rounded-lg ${
                             alLimite
-                              ? 'bg-slate-200 text-slate-400 cursor-not-allowed'
-                              : 'bg-white text-emerald-700'
+                              ? 'bg-slate-200 dark:bg-slate-700 text-slate-400 cursor-not-allowed'
+                              : 'bg-white dark:bg-slate-700'
                           }`}
                         >
                           <Plus size={14} />
@@ -258,7 +293,8 @@ export default function CatalogoPublico({ tiendaId }) {
                   ) : (
                     <button
                       onClick={() => agregar(p)}
-                      className="mt-2 w-full py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold"
+                      style={{ backgroundColor: colorMarca }}
+                      className="mt-2 w-full py-2 rounded-xl text-white text-xs font-bold"
                     >
                       + Agregar
                     </button>
@@ -336,7 +372,8 @@ export default function CatalogoPublico({ tiendaId }) {
                 agregar(visor.producto)
                 setVisor(null)
               }}
-              className="w-full max-w-sm py-3 rounded-xl bg-emerald-600 text-white font-bold text-sm"
+              style={{ backgroundColor: colorMarca }}
+              className="w-full max-w-sm py-3 rounded-xl text-white font-bold text-sm"
             >
               + Agregar al carrito ({formatoPeso(visor.producto.precio)})
             </button>
@@ -347,7 +384,7 @@ export default function CatalogoPublico({ tiendaId }) {
       {/* MODAL CARRITO */}
       {verCarrito && (
         <div className="fixed inset-0 z-50 bg-black/60 flex items-end sm:items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-5 space-y-3 max-h-[85vh] overflow-y-auto">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-5 space-y-3 max-h-[85vh] overflow-y-auto border border-slate-200 dark:border-slate-800">
             <div className="flex justify-between items-center">
               <h3 className="font-bold text-base">Tu carrito ({totalItems})</h3>
               <button onClick={() => setVerCarrito(false)}>
@@ -368,7 +405,7 @@ export default function CatalogoPublico({ tiendaId }) {
                     return (
                       <div
                         key={item.id}
-                        className="flex items-center justify-between text-sm border-b pb-2"
+                        className="flex items-center justify-between text-sm border-b border-slate-200 dark:border-slate-800 pb-2"
                       >
                         <div>
                           <p className="font-semibold">{item.nombre}</p>
@@ -379,7 +416,7 @@ export default function CatalogoPublico({ tiendaId }) {
                         <div className="flex items-center gap-2">
                           <button
                             onClick={() => cambiarQty(item.id, -1)}
-                            className="p-1 rounded-lg bg-slate-100"
+                            className="p-1 rounded-lg bg-slate-100 dark:bg-slate-800"
                           >
                             <Minus size={14} />
                           </button>
@@ -389,8 +426,8 @@ export default function CatalogoPublico({ tiendaId }) {
                             onClick={() => cambiarQty(item.id, 1)}
                             className={`p-1 rounded-lg ${
                               alLimite
-                                ? 'bg-slate-100 text-slate-300 cursor-not-allowed'
-                                : 'bg-slate-100'
+                                ? 'bg-slate-100 dark:bg-slate-800 text-slate-300 dark:text-slate-600 cursor-not-allowed'
+                                : 'bg-slate-100 dark:bg-slate-800'
                             }`}
                           >
                             <Plus size={14} />
@@ -405,17 +442,18 @@ export default function CatalogoPublico({ tiendaId }) {
                   value={nombreCliente}
                   onChange={(e) => setNombreCliente(e.target.value)}
                   placeholder="Tu nombre (opcional)"
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent text-sm"
                 />
 
                 <div className="flex justify-between items-center text-lg font-bold pt-1">
                   <span>Total:</span>
-                  <span className="text-emerald-600">{formatoPeso(totalPrecio)}</span>
+                  <span style={{ color: colorMarca }}>{formatoPeso(totalPrecio)}</span>
                 </div>
 
                 <button
                   onClick={enviarPedidoWhatsapp}
-                  className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm inline-flex items-center justify-center gap-2"
+                  style={{ backgroundColor: colorMarca }}
+                  className="w-full py-3 rounded-xl text-white font-bold text-sm inline-flex items-center justify-center gap-2"
                 >
                   <Send size={16} /> Comprar por WhatsApp
                 </button>
