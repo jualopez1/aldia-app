@@ -717,3 +717,426 @@ function deleteProduct(id) {
 
 function renderInventory() {
   document.getElementById('invCount').textContent = `Inventario (${state.products.length})`;
+  const list = filterAndSortProducts(
+    document.getElementById('invSearch').value,
+    document.getElementById('invCatFilter').value,
+    document.getElementById('invPriceSort').value
+  );
+  const el = document.getElementById('invList');
+  if (!list.length) { el.innerHTML = `<p class="muted" style="text-align:center;">Sin productos registrados.</p>`; return; }
+
+  el.innerHTML = list.map((p) => {
+    const sup = state.suppliers.find((s) => s.id === p.proveedor_id);
+    const lowBadge = p.stock <= 2
+      ? `<span class="badge badge-warn">⚠️ Quedan ${p.stock}</span>` +
+        (sup && sup.whatsapp ? ` <a class="badge badge-ok" target="_blank" href="https://wa.me/${cleanPhone(sup.whatsapp)}?text=${encodeURIComponent('Hola ' + sup.nombre + ', necesito surtir: ' + p.nombre)}">💬 Pedir</a>` : '')
+      : `<span class="muted">Disp: ${p.stock}</span>`;
+
+    return `
+      <div class="list-item">
+        ${p.fotos && p.fotos[0] ? `<img class="thumb" src="${p.fotos[0]}">` : `<div class="thumb">📦</div>`}
+        <div style="flex:1; min-width:0;">
+          <div style="font-weight:700;">${p.nombre}</div>
+          <div class="muted">${p.categoria ? p.categoria + ' • ' : ''}Costo: ${money(p.costo)} • Venta: <strong>${money(p.precio)}</strong></div>
+          <div class="mt-8">${lowBadge}</div>
+        </div>
+        <div class="row">
+          <button type="button" class="icon-btn" onclick="toggleProductForm('${p.id}')">✏️</button>
+          <button type="button" class="icon-btn" onclick="deleteProduct('${p.id}')">🗑️</button>
+        </div>
+      </div>`;
+  }).join('');
+}
+
+function openSupplierModal(editId = null) {
+  const s = editId ? state.suppliers.find((x) => x.id === editId) : null;
+  openModal(s ? 'Editar proveedor' : 'Nuevo proveedor', `
+    <div><label>Nombre *</label><input id="mSupName" value="${s ? s.nombre : ''}" /></div>
+    <div class="mt-8"><label>WhatsApp</label><input id="mSupWa" value="${s ? s.whatsapp : ''}" /></div>
+    <div class="mt-8"><label>Qué surte / Notas</label><input id="mSupNotes" value="${s ? s.notas : ''}" /></div>
+    <button type="button" class="btn btn-primary btn-block mt-12" onclick="saveSupplier('${editId || ''}')">Guardar</button>
+  `);
+}
+
+function saveSupplier(editId) {
+  const nombre = document.getElementById('mSupName').value.trim();
+  if (!nombre) return;
+  const data = { id: editId || uid(), nombre, whatsapp: document.getElementById('mSupWa').value.trim(), notas: document.getElementById('mSupNotes').value.trim() };
+  if (editId) state.suppliers[state.suppliers.findIndex((x) => x.id === editId)] = data;
+  else state.suppliers.unshift(data);
+  saveState(); closeModal(); renderSuppliers();
+}
+
+function deleteSupplier(id) {
+  const s = state.suppliers.find((x) => x.id === id);
+  if (!s || !confirm(`¿Seguro que deseas borrar al proveedor "${s.nombre}"?`)) return;
+  state.suppliers = state.suppliers.filter((x) => x.id !== id);
+  saveState(); renderSuppliers();
+}
+
+function renderSuppliers() {
+  const q = (document.getElementById('supSearch').value || '').toLowerCase();
+  const list = state.suppliers.filter((s) => !q || s.nombre.toLowerCase().includes(q) || (s.notas || '').toLowerCase().includes(q));
+  document.getElementById('supCount').textContent = `Proveedores (${state.suppliers.length})`;
+  document.getElementById('supList').innerHTML = list.length ? list.map((s) => `
+    <div class="list-item">
+      <div style="flex:1;">
+        <strong>${s.nombre}</strong>
+        <div class="muted">${s.whatsapp || 'Sin WhatsApp'}${s.notas ? ' • ' + s.notas : ''}</div>
+      </div>
+      <div class="row">
+        ${s.whatsapp ? `<a class="icon-btn" target="_blank" href="https://wa.me/${cleanPhone(s.whatsapp)}">💬</a>` : ''}
+        <button type="button" class="icon-btn" onclick="openSupplierModal('${s.id}')">✏️</button>
+        <button type="button" class="icon-btn" onclick="deleteSupplier('${s.id}')">🗑️</button>
+      </div>
+    </div>
+  `).join('') : `<p class="muted" style="text-align:center;">Sin proveedores registrados.</p>`;
+}
+
+/* =========================================================================
+   CLIENTES (CARTERA + DIRECTORIO + PRÉSTAMOS)
+   ========================================================================= */
+function renderCartera() {
+  const pending = state.sales.filter((s) => s.saldo_pendiente > 0);
+  const total = pending.reduce((a, b) => a + b.saldo_pendiente, 0);
+  document.getElementById('carteraTotal').textContent = money(total);
+
+  const hoy = todayISO();
+  const dueToday = pending.filter((s) => s.fecha_acordada && s.fecha_acordada <= hoy);
+  const others = pending.filter((s) => !s.fecha_acordada || s.fecha_acordada > hoy);
+
+  const renderCard = (s) => `
+    <div class="list-item" style="flex-direction:column; align-items:stretch;">
+      <div class="row-between">
+        <div>
+          <strong>${s.cliente_nombre || 'Cliente'}</strong>
+          <div class="muted">${s.concepto} • ${s.fecha_acordada ? 'Para el ' + formatDateLong(s.fecha_acordada) : 'Sin fecha'}</div>
+        </div>
+        <strong style="color:var(--amber);">${money(s.saldo_pendiente)}</strong>
+      </div>
+      <div class="row mt-8">
+        <button type="button" class="btn btn-primary btn-sm" style="flex:1;" onclick="openAbonoModal('${s.id}')">💵 Abonar</button>
+        <button type="button" class="btn btn-green btn-sm" style="flex:1;" onclick="cobrarWA('${s.id}')">💬 Cobrar WhatsApp</button>
+      </div>
+    </div>`;
+
+  document.getElementById('carteraHoyBox').classList.toggle('hidden', !dueToday.length);
+  document.getElementById('carteraHoyList').innerHTML = dueToday.map(renderCard).join('');
+  document.getElementById('carteraOtrosList').innerHTML = others.length
+    ? others.map(renderCard).join('')
+    : (!dueToday.length ? `<p class="muted" style="text-align:center;">¡No tienes saldos pendientes!</p>` : '');
+}
+
+function openAbonoModal(saleId) {
+  const s = state.sales.find((x) => x.id === saleId);
+  openModal(`Registrar abono - ${s.cliente_nombre}`, `
+    <div class="muted">Saldo pendiente actual: <strong>${money(s.saldo_pendiente)}</strong></div>
+    <div class="mt-8"><label>Monto del abono ($)</label><input id="abMonto" type="number" value="${s.saldo_pendiente}" max="${s.saldo_pendiente}" /></div>
+    <div class="mt-8">
+      <label>Medio de pago</label>
+      <select id="abMedio"><option value="efectivo">💵 Efectivo</option><option value="transferencia">📲 Transferencia</option></select>
+    </div>
+    <button type="button" class="btn btn-primary btn-block mt-12" onclick="saveAbono('${s.id}')">Guardar abono y ver recibo</button>
+  `);
+}
+
+function saveAbono(saleId) {
+  const s = state.sales.find((x) => x.id === saleId);
+  const m = Math.min(s.saldo_pendiente, Number(document.getElementById('abMonto').value) || 0);
+  if (m <= 0) return;
+  s.saldo_pendiente -= m;
+  s.medio_pago = document.getElementById('abMedio').value;
+  saveState();
+  renderCartera();
+  openReceiptModal(s);
+}
+
+function cobrarWA(saleId) {
+  const s = state.sales.find((x) => x.id === saleId);
+  const biz = state.profile.nombre_negocio.trim() || 'nosotros';
+  const msg = encodeURIComponent(`Hola ${s.cliente_nombre}, un saludo cordial de parte de ${biz}. Te recuerdo amablemente el saldo pendiente de ${money(s.saldo_pendiente)} por ${s.concepto}. ¡Muchas gracias!`);
+  window.open(`https://wa.me/${cleanPhone(s.cliente_whatsapp)}?text=${msg}`, '_blank');
+}
+
+function openClientModal(editId = null) {
+  const c = editId ? state.clients.find((x) => x.id === editId) : null;
+  openModal(c ? 'Editar cliente' : 'Nuevo cliente', `
+    <div><label>Nombre *</label><input id="mCliName" value="${c ? c.nombre : ''}" /></div>
+    <div class="mt-8"><label>WhatsApp</label><input id="mCliWa" value="${c ? c.whatsapp : ''}" /></div>
+    <div class="mt-8"><label>Notas</label><input id="mCliNotes" value="${c ? c.notas : ''}" /></div>
+    <button type="button" class="btn btn-primary btn-block mt-12" onclick="saveClient('${editId || ''}')">Guardar</button>
+  `);
+}
+
+function saveClient(editId) {
+  const nombre = document.getElementById('mCliName').value.trim();
+  if (!nombre) return;
+  const data = { id: editId || uid(), nombre, whatsapp: document.getElementById('mCliWa').value.trim(), notas: document.getElementById('mCliNotes').value.trim() };
+  if (editId) state.clients[state.clients.findIndex((x) => x.id === editId)] = data;
+  else state.clients.unshift(data);
+  saveState(); closeModal(); renderClients();
+}
+
+function deleteClient(id) {
+  const c = state.clients.find((x) => x.id === id);
+  if (!c || !confirm(`¿Seguro que deseas borrar a "${c.nombre}"?`)) return;
+  state.clients = state.clients.filter((x) => x.id !== id);
+  saveState(); renderClients();
+}
+
+function renderClients() {
+  const q = (document.getElementById('cliSearch').value || '').toLowerCase();
+  const list = state.clients.filter((c) => !q || c.nombre.toLowerCase().includes(q) || (c.whatsapp || '').includes(q));
+  document.getElementById('cliCount').textContent = `Mis Clientes (${state.clients.length})`;
+  document.getElementById('cliList').innerHTML = list.length ? list.map((c) => {
+    const debt = getClientDebt(c.id);
+    return `
+      <div class="list-item">
+        <div style="flex:1;">
+          <strong>${c.nombre}</strong>
+          <div class="muted">${c.whatsapp || 'Sin WhatsApp'} • ${debt > 0 ? `<span style="color:var(--amber);font-weight:700;">Debe ${money(debt)}</span>` : 'Al día'}</div>
+        </div>
+        <div class="row">
+          ${c.whatsapp ? `<a class="icon-btn" target="_blank" href="https://wa.me/${cleanPhone(c.whatsapp)}">💬</a>` : ''}
+          <button type="button" class="icon-btn" onclick="openClientModal('${c.id}')">✏️</button>
+          <button type="button" class="icon-btn" onclick="deleteClient('${c.id}')">🗑️</button>
+        </div>
+      </div>`;
+  }).join('') : `<p class="muted" style="text-align:center;">Sin clientes registrados.</p>`;
+}
+
+function openLoanModal() {
+  openModal('Nuevo préstamo', `
+    <div class="ac-wrap">
+      <label>Cliente *</label>
+      <input id="lCli" placeholder="Buscar o escribir nombre..." oninput="showClientAC('lCli','lWa','loanCliAC')" autocomplete="off" />
+      <div id="loanCliAC" class="ac-list hidden"></div>
+    </div>
+    <div class="mt-8"><label>WhatsApp</label><input id="lWa" /></div>
+    <div class="mt-8"><label>¿Qué prestaste? *</label><input id="lDesc" placeholder="Ej. Tablón, dinero, herramienta" /></div>
+    <div class="grid-2 mt-8">
+      <div><label>Valor (si aplica $)</label><input id="lMonto" type="number" value="0" /></div>
+      <div><label>Fecha devolución</label><input id="lFecha" type="date" /></div>
+    </div>
+    <button type="button" class="btn btn-primary btn-block mt-12" onclick="saveLoan()">Guardar préstamo</button>
+  `);
+}
+
+function saveLoan() {
+  const cli = document.getElementById('lCli').value.trim();
+  const desc = document.getElementById('lDesc').value.trim();
+  if (!cli || !desc) { alert('Completa el cliente y la descripción.'); return; }
+  const cObj = ensureClient(cli, document.getElementById('lWa').value.trim());
+  state.loans.unshift({
+    id: uid(), cliente_id: cObj?.id, cliente_nombre: cli, cliente_whatsapp: cObj?.whatsapp || '',
+    descripcion: desc, monto: Number(document.getElementById('lMonto').value) || 0,
+    fecha_devolucion: document.getElementById('lFecha').value, devuelto: false
+  });
+  saveState(); closeModal(); renderLoans();
+}
+
+function toggleLoanDone(id) {
+  const l = state.loans.find((x) => x.id === id);
+  if (l) { l.devuelto = !l.devuelto; saveState(); renderLoans(); }
+}
+
+function deleteLoan(id) {
+  if (!confirm('¿Borrar este préstamo?')) return;
+  state.loans = state.loans.filter((x) => x.id !== id);
+  saveState(); renderLoans();
+}
+
+function renderLoans() {
+  document.getElementById('loansList').innerHTML = state.loans.length ? state.loans.map((l) => `
+    <div class="list-item">
+      <div style="flex:1;">
+        <strong style="${l.devuelto ? 'text-decoration:line-through;opacity:0.6;' : ''}">${l.cliente_nombre} — ${l.descripcion}</strong>
+        <div class="muted">${l.monto > 0 ? money(l.monto) + ' • ' : ''}${l.fecha_devolucion ? 'Devuelve: ' + formatDateLong(l.fecha_devolucion) : ''}</div>
+      </div>
+      <div class="row">
+        <button type="button" class="btn btn-sm ${l.devuelto ? 'btn-outline' : 'btn-green'}" onclick="toggleLoanDone('${l.id}')">${l.devuelto ? 'Reabrir' : '✓ Devuelto'}</button>
+        <button type="button" class="icon-btn" onclick="deleteLoan('${l.id}')">🗑️</button>
+      </div>
+    </div>
+  `).join('') : `<p class="muted" style="text-align:center;">Sin préstamos registrados.</p>`;
+}
+
+/* =========================================================================
+   RESUMEN (DIARIO/MENSUAL + SIMPLE/DETALLADO + GASTOS)
+   ========================================================================= */
+function setResPeriod(p) {
+  resPeriod = p;
+  document.getElementById('res-per-dia').classList.toggle('active', p === 'dia');
+  document.getElementById('res-per-mes').classList.toggle('active', p === 'mes');
+  renderResumen();
+}
+
+function setResView(v) {
+  resView = v;
+  document.getElementById('res-view-simple').classList.toggle('active', v === 'simple');
+  document.getElementById('res-view-detallado').classList.toggle('active', v === 'detallado');
+  document.getElementById('resSimplePane').classList.toggle('hidden', v !== 'simple');
+  document.getElementById('resDetalladoPane').classList.toggle('hidden', v !== 'detallado');
+  document.getElementById('resViewBadge').textContent = v === 'simple' ? 'Resumen' : 'Detallado';
+  renderResumen();
+}
+
+function openExpenseModal() {
+  openModal('Registrar gasto del día', `
+    <div><label>Concepto *</label><input id="exConcept" placeholder="Ej. Bolsas, pasajes, domicilio" /></div>
+    <div class="mt-8"><label>Valor ($) *</label><input id="exAmount" type="number" min="0" /></div>
+    <button type="button" class="btn btn-primary btn-block mt-12" onclick="saveExpense()">Guardar gasto</button>
+  `);
+}
+
+function saveExpense() {
+  const concepto = document.getElementById('exConcept').value.trim();
+  const monto = Number(document.getElementById('exAmount').value) || 0;
+  if (!concepto || monto <= 0) return;
+  state.expenses.unshift({ id: uid(), concepto, monto, date: todayISO() });
+  saveState(); closeModal(); renderResumen();
+}
+
+function renderResumen() {
+  const today = todayISO();
+  const month = currentMonthISO();
+  const inPeriod = (d) => (resPeriod === 'dia' ? d === today : (d || '').startsWith(month));
+
+  const salesP = state.sales.filter((s) => inPeriod(s.date));
+  const salesMonth = state.sales.filter((s) => (s.date || '').startsWith(month));
+  const expensesP = state.expenses.filter((e) => inPeriod(e.date));
+
+  const totalSold = salesP.reduce((a, b) => a + b.total, 0);
+  const totalMonth = salesMonth.reduce((a, b) => a + b.total, 0);
+  const totalCostProd = salesP.reduce((a, b) => a + (b.costo_unitario * b.cantidad), 0);
+  const totalExp = expensesP.reduce((a, b) => a + b.monto, 0);
+  const realProfit = totalSold - totalCostProd - totalExp;
+
+  document.getElementById('resBizTitle').textContent = state.profile.nombre_negocio.trim() || 'Reporte de Negocio';
+  document.getElementById('resPeriodLabel').textContent = resPeriod === 'dia' ? `Hoy: ${formatDateLong(today)}` : `Mes actual (${month})`;
+  document.getElementById('kpiSoldLabel').textContent = resPeriod === 'dia' ? 'Total Vendido Hoy' : 'Total Vendido (Mes)';
+  document.getElementById('kpiSold').textContent = money(totalSold);
+  document.getElementById('kpiMonthSold').textContent = money(totalMonth);
+  document.getElementById('kpiCosts').textContent = money(totalCostProd + totalExp);
+  document.getElementById('kpiProfit').textContent = money(realProfit);
+
+  const contadoEfec = salesP.filter((s) => s.forma_pago === 'contado' && s.medio_pago === 'efectivo').reduce((a, b) => a + b.total, 0);
+  const contadoTrans = salesP.filter((s) => s.forma_pago === 'contado' && s.medio_pago === 'transferencia').reduce((a, b) => a + b.total, 0);
+  const fiadoTotal = salesP.filter((s) => s.forma_pago === 'fiado').reduce((a, b) => a + b.total, 0);
+
+  const prodCount = {};
+  salesP.forEach((s) => { prodCount[s.concepto] = (prodCount[s.concepto] || 0) + s.cantidad; });
+  const topProd = Object.entries(prodCount).sort((a, b) => b[1] - a[1])[0];
+
+  document.getElementById('resMetricsBody').innerHTML = `
+    • <strong>Ventas realizadas:</strong> ${salesP.length}<br>
+    • <strong>Contado:</strong> ${money(contadoEfec + contadoTrans)} (💵 Efec: ${money(contadoEfec)} | 📲 Trans: ${money(contadoTrans)})<br>
+    • <strong>Fiado:</strong> ${money(fiadoTotal)}<br>
+    • <strong>Producto estrella:</strong> ${topProd ? `${topProd[0]} (${topProd[1]} und.)` : 'Sin ventas aún'}
+  `;
+
+  const byCat = {};
+  salesP.forEach((s) => {
+    const k = s.categoria || 'Sin categoría';
+    if (!byCat[k]) byCat[k] = { costo: 0, venta: 0 };
+    byCat[k].costo += s.costo_unitario * s.cantidad;
+    byCat[k].venta += s.total;
+  });
+  const rows = Object.entries(byCat).map(([cat, v]) => `
+    <tr>
+      <td>${cat}</td>
+      <td class="num">${money(v.costo)}</td>
+      <td class="num">${money(v.venta)}</td>
+      <td class="num"><strong>${money(v.venta - v.costo)}</strong></td>
+    </tr>`).join('');
+
+  document.getElementById('resCatTableBody').innerHTML = (rows || `<tr><td colspan="4" class="muted" style="text-align:center;">Sin movimientos</td></tr>`) + `
+    <tr style="background:var(--surface-2); font-weight:800;">
+      <td>TOTAL</td>
+      <td class="num">${money(totalCostProd)}</td>
+      <td class="num">${money(totalSold)}</td>
+      <td class="num">${money(totalSold - totalCostProd)}</td>
+    </tr>`;
+
+  document.getElementById('resExpensesList').innerHTML = expensesP.length
+    ? expensesP.map((e) => `<div class="row-between" style="padding:4px 0; border-bottom:1px solid var(--border);"><span>${e.concepto}</span><strong>-${money(e.monto)}</strong></div>`).join('')
+    : `<span class="muted">Sin gastos registrados en este periodo.</span>`;
+}
+
+/* =========================================================================
+   PERFIL Y SEGURIDAD
+   ========================================================================= */
+function openProfileModal() {
+  openModal('Perfil y Seguridad', `
+    <div><label>Nombre real de tu negocio *</label><input id="pfName" value="${state.profile.nombre_negocio}" placeholder="Ej. Variedades La Esperanza" /></div>
+    <div class="mt-8"><label>WhatsApp de pedidos</label><input id="pfWa" value="${state.profile.whatsapp}" placeholder="Ej. 310 123 4567" /></div>
+    <div class="mt-8"><label>Enlace personalizado (slug)</label><input id="pfSlug" value="${state.profile.slug}" placeholder="Ej. variedades-la-esperanza" /></div>
+    <div class="mt-8"><label>Logo del negocio</label><input type="file" accept="image/*" onchange="handleLogoUpload(event)" /></div>
+    <hr style="border:none;border-top:1px solid var(--border);margin:14px 0;">
+    <div><label>Contraseña actual (obligatoria para cambiar PIN)</label><input id="pfPass" type="password" placeholder="${state.profile.password ? 'Ingresa tu contraseña actual' : 'Crea una contraseña nueva'}" /></div>
+    <div class="mt-8"><label>PIN rápido (4 dígitos)</label><input id="pfPin" inputmode="numeric" maxlength="4" value="${state.profile.pin}" placeholder="Ej. 1234" /></div>
+    <button type="button" class="btn btn-primary btn-block mt-12" onclick="saveProfile()">Guardar perfil</button>
+  `);
+}
+
+function handleLogoUpload(e) {
+  const file = e.target.files[0];
+  if (!file) return;
+  const r = new FileReader();
+  r.onload = (ev) => { state.profile.logo_url = ev.target.result; };
+  r.readAsDataURL(file);
+}
+
+function saveProfile() {
+  const passInput = document.getElementById('pfPass').value;
+  const newPin = document.getElementById('pfPin').value.trim();
+
+  if (newPin !== state.profile.pin && state.profile.password && passInput !== state.profile.password) {
+    alert('Debes ingresar tu contraseña actual para cambiar el PIN.');
+    return;
+  }
+  if (!state.profile.password && passInput) state.profile.password = passInput;
+
+  state.profile.nombre_negocio = document.getElementById('pfName').value.trim();
+  state.profile.whatsapp = document.getElementById('pfWa').value.trim();
+  const rawSlug = document.getElementById('pfSlug').value.trim();
+  state.profile.slug = slugify(rawSlug || state.profile.nombre_negocio);
+  state.profile.pin = newPin;
+
+  saveState();
+  renderHeader();
+  closeModal();
+}
+
+/* =========================================================================
+   EXPORTACIÓN PNG / PDF Y MODAL
+   ========================================================================= */
+async function exportElementPNG(id, filename) {
+  const el = document.getElementById(id);
+  const canvas = await html2canvas(el, { scale: 2, backgroundColor: '#ffffff' });
+  const a = document.createElement('a');
+  a.download = `${filename}_${todayISO()}.png`;
+  a.href = canvas.toDataURL('image/png');
+  a.click();
+}
+
+async function exportElementPDF(id, filename) {
+  const el = document.getElementById(id);
+  const canvas = await html2canvas(el, { scale: 2, backgroundColor: '#ffffff' });
+  const { jsPDF } = window.jspdf;
+  const pdf = new jsPDF('p', 'mm', 'a4');
+  const w = pdf.internal.pageSize.getWidth() - 20;
+  const h = (canvas.height * w) / canvas.width;
+  pdf.addImage(canvas.toDataURL('image/png'), 'PNG', 10, 10, w, h);
+  pdf.save(`${filename}_${todayISO()}.pdf`);
+}
+
+function openModal(title, html) {
+  document.getElementById('modalTitle').textContent = title;
+  document.getElementById('modalBody').innerHTML = html;
+  document.getElementById('modalBackdrop').classList.remove('hidden');
+}
+
+function closeModal() {
+  document.getElementById('modalBackdrop').classList.add('hidden');
+}
