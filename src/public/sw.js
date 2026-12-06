@@ -1,6 +1,4 @@
-const CACHE_NAME = 'aldia-v1'
-
-self.addEventListener('install', (event) => {
+self.addEventListener('install', () => {
   self.skipWaiting()
 })
 
@@ -8,8 +6,6 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(self.clients.claim())
 })
 
-self.addEventListener('fetch', (event) => {
-  event.respondWith(
-    fetch(event.request).catch(() => caches.match(event.request))
-  )
+self.addEventListener('fetch', () => {
+  // Permite que la app sea instalable como PWA
 })
