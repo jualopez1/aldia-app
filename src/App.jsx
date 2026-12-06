@@ -202,6 +202,7 @@ function AlDiaApp() {
   const [errorCat, setErrorCat] = useState('')
   const [editId, setEditId] = useState(null)
   const [prodNombre, setProdNombre] = useState('')
+  const [prodDesc, setProdDesc] = useState('')
   const [prodCat, setProdCat] = useState('General')
   const [prodPrecio, setProdPrecio] = useState('')
   const [prodCosto, setProdCosto] = useState('')
@@ -322,6 +323,7 @@ function AlDiaApp() {
               productos: productos.map((p) => ({
                 id: p.id,
                 nombre: p.nombre,
+                descripcion: p.descripcion || '',
                 categoria: p.categoria,
                 precio: p.precio,
                 stock: p.stock,
@@ -478,6 +480,7 @@ function AlDiaApp() {
   const abrirNuevoProducto = () => {
     setEditId(null)
     setProdNombre('')
+    setProdDesc('')
     setProdCat('General')
     setProdPrecio('')
     setProdCosto('')
@@ -492,6 +495,7 @@ function AlDiaApp() {
   const editarProducto = (p) => {
     setEditId(p.id)
     setProdNombre(p.nombre)
+    setProdDesc(p.descripcion || '')
     setProdCat(p.categoria)
     setProdPrecio(String(p.precio))
     setProdCosto(String(p.costo || ''))
@@ -515,6 +519,7 @@ function AlDiaApp() {
             ? {
                 ...p,
                 nombre: prodNombre.trim(),
+                descripcion: prodDesc.trim(),
                 categoria: prodCat,
                 precio: Number(prodPrecio),
                 costo: Number(prodCosto) || 0,
@@ -532,6 +537,7 @@ function AlDiaApp() {
         {
           id: Date.now().toString(),
           nombre: prodNombre.trim(),
+          descripcion: prodDesc.trim(),
           categoria: prodCat,
           precio: Number(prodPrecio),
           costo: Number(prodCosto) || 0,
@@ -2609,6 +2615,14 @@ function AlDiaApp() {
                 ))}
               </select>
             </div>
+
+            <textarea
+              rows={2}
+              value={prodDesc}
+              onChange={(e) => setProdDesc(e.target.value)}
+              placeholder="Descripción (ej. Algodón 100%, incluye 2 fundas)"
+              className="w-full px-3 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent text-sm resize-none"
+            />
 
             <GestorFotos fotos={prodFotos} onChange={setProdFotos} />
 
