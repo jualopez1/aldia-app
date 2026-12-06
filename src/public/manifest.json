@@ -7,14 +7,13 @@
   "scope": "/",
   "display": "standalone",
   "background_color": "#ffffff",
-  "theme_color": "#8c6d53",
+  "theme_color": "#059669",
   "orientation": "portrait",
   "icons": [
     {
       "src": "/icon-512.png",
-      "sizes": "512x512",
-      "type": "image/png",
-      "purpose": "any maskable"
+      "sizes": "192x192 512x512 1024x1024",
+      "purpose": "any"
     }
   ]
 }
